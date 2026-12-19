@@ -111,8 +111,8 @@ bookmarks), "show everything", "settings", "clear search" and "close".
 
 Voice is push-to-talk: the microphone is on only after you ask, and stops when
 you pause. Speech is transcribed on your computer by faster-whisper; audio is
-never saved or sent. The first use downloads the speech model (`base.en`, about
-150 MB). Set `FINDTHAT_WHISPER_MODEL`, `FINDTHAT_HOTKEY` or
+never saved or sent. The first use downloads the speech model (`base`, the one the web
+page uses, about 150 MB). Set `FINDTHAT_WHISPER_MODEL`, `FINDTHAT_HOTKEY` or
 `FINDTHAT_VOICE_HOTKEY` in `.env` to change the model or shortcuts.
 
 On macOS, hotkeys need Accessibility permission for the terminal that starts the
