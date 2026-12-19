@@ -45,6 +45,7 @@ SEMANTIC_CANDIDATES = 200
 KEYWORD_CANDIDATES = 500   # best BM25 matches considered for keyword scoring
 ENTITY_CANDIDATES = 100
 QUERY_CACHE_SIZE = 256
+RELATED_MIN_SIMILARITY = 0.5  # "Related" by meaning only when clearly close
 DATE_GRACE = timedelta(days=1)
 
 
@@ -195,6 +196,63 @@ class SearchEngine:
         return self.db.entity_items(known, source_type, ENTITY_CANDIDATES)
 
     # --- search ----------------------------------------------------------
+    def quick_search(self, text: str, source_filter: str | None = None,
+                     limit: int = 5, now: datetime | None = None) -> list[Item]:
+        """Keyword matches only (FTS5 bm25 order, no model, no scoring): shown
+        while `search` ranks the full list."""
+        q = parse_query(text, now=now or datetime.now())
+        source = source_filter or q.source_type
+        if not q.keywords:
+            return []
+        with self._lock:
+            ids = self.db.keyword_candidates(q.keywords, source, limit * 4)
+            items = self.db.get_many(ids)
+        out: list[Item] = []
+        seen: set[str] = set()
+        for i in ids:
+            item = items.get(i)
+            if item is None or (item.parent_id or item.id) in seen:
+                continue
+            seen.add(item.parent_id or item.id)
+            out.append(item)
+            if len(out) >= limit:
+                break
+        return out
+
+    def related(self, item_id: str, limit: int = 3) -> list[Item]:
+        """Other items that share entities with this one (same company, site,
+        topic...), then the closest in meaning. Never the same document."""
+        with self._lock:
+            item = self.db.get(item_id)
+            if item is None:
+                return []
+            own = item.parent_id or item.id
+            extension = Path(item.title).suffix.lstrip(".").lower()
+            labels = [  # too common to relate two items: one-word name pieces, file types
+                label for label, kind in entity_extractor.extract(item)
+                if not (kind == "name" and " " not in label) and label.lower() != extension
+            ]
+            known = self.db.entities_named(labels)
+            linked = self.db.entity_items(known, None, ENTITY_CANDIDATES) if known else {}
+            ranked = sorted(linked, key=lambda i: len(linked[i]), reverse=True)
+            vector = self.vectors.vector(item_id)
+            if vector is not None:
+                near = self.vectors.query(vector, limit * 4 + 1)
+                ranked += [i for i, sim in near.items()
+                           if i not in linked and sim >= RELATED_MIN_SIMILARITY]
+            items = self.db.get_many(ranked)
+        out: list[Item] = []
+        seen = {own}
+        for i in ranked:
+            other = items.get(i)
+            if other is None or (other.parent_id or other.id) in seen:
+                continue
+            seen.add(other.parent_id or other.id)
+            out.append(other)
+            if len(out) >= limit:
+                break
+        return out
+
     def search(self, text: str, source_filter: str | None = None, limit: int = 10,
                now: datetime | None = None) -> SearchResponse:
         started = time.perf_counter()

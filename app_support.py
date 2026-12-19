@@ -7,6 +7,7 @@ Kept apart from app.py so it can be tested without a browser.
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
 import subprocess
@@ -14,6 +15,8 @@ import sys
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+
+from PIL import Image
 
 from ingestion.chrome_import import UnrecognisedExport, parse_chrome_file
 from ingestion.documents import SUPPORTED as DOCUMENT_EXTS
@@ -27,6 +30,7 @@ from storage.models import SOURCE_LABELS, Item
 DATA_DIR = Path("data")
 SCREENSHOT_DIR = DATA_DIR / "screenshots"
 DEMO_DIR = Path(__file__).resolve().parent / "demo_data"
+THUMB_PX = 480
 ACCEPTED_UPLOADS = sorted({".json", *DOCUMENT_EXTS, *IMAGE_EXTS})
 
 
@@ -125,6 +129,36 @@ def preview(item: Item, limit: int = 260) -> str:
     if item.source_type in ("history", "bookmark"):
         text = item.description  # their content is only words from the URL
     return text if len(text) <= limit else text[: limit - 1].rsplit(" ", 1)[0] + "…"
+
+
+def snippet(item: Item, keywords: list[str], limit: int = 260) -> str:
+    """The part of the text where the first query word appears ("…the visa
+    appointment on 14 January…"); the start of the text when none does."""
+    text = " ".join((item.content or item.description).split())
+    if item.source_type in ("history", "bookmark") or len(text) <= limit:
+        return preview(item, limit)
+    lower = text.lower()
+    hits = [lower.find(k.lower()) for k in keywords if k and k.lower() in lower]
+    if not hits or min(hits) < limit // 2:
+        return preview(item, limit)
+    start = text.rfind(" ", 0, max(0, min(hits) - limit // 3)) + 1
+    piece = text[start:start + limit]
+    if start + limit < len(text):
+        piece = piece.rsplit(" ", 1)[0] + "…"
+    return "…" + piece
+
+
+def thumbnail(path: str, max_px: int = THUMB_PX) -> bytes | None:
+    """A small JPEG of a screenshot for its result card (None if it is gone).
+    Sent instead of the full image so a page of results stays light."""
+    try:
+        with Image.open(path) as img:
+            img.thumbnail((max_px, max_px))
+            out = io.BytesIO()
+            img.convert("RGB").save(out, format="JPEG", quality=80)
+            return out.getvalue()
+    except (OSError, ValueError):
+        return None
 
 
 def meta_line(item: Item, now: datetime | None = None) -> str:

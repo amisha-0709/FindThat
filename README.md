@@ -25,9 +25,11 @@ Shared parts:
 | Part | Folder | Status |
 |---|---|---|
 | Common item schema | `storage/models.py` | ✅ in `main` |
-| Storage (SQLite + FTS5 keyword index + entity links + in-memory vectors) | `storage/database.py`, `storage/vector_store.py`, `storage/entities.py` | ✅ in `main`; speed-ups in review |
-| Embeddings, hybrid search and ranking | `search/` | ✅ in review |
-| Local app (Streamlit) and launchers | `app.py`, `app_support.py`, `run.*` | ✅ in review |
+| Storage (SQLite + FTS5 keyword index + entity links + in-memory vectors) | `storage/database.py`, `storage/vector_store.py`, `storage/entities.py` | ✅ in `main` |
+| Embeddings, hybrid search and ranking | `search/` | ✅ in `main` |
+| Local app (Streamlit) and launchers | `app.py`, `app_support.py`, `run.*` | ✅ in `main` |
+| Voice search (local Whisper), staged results, richer result cards | `search/voice.py`, `app.py` | 🔄 in review |
+| Benchmark: 110 labelled queries, Hit@5, MRR, Precision@5 | `scripts/bench.py`, `scripts/bench_cases.py` | 🔄 in review |
 
 Every source returns a list of `Item`s (see below), so each feature can be
 built and tested on its own before search and the interface are ready.
@@ -69,6 +71,10 @@ Developers can also run `streamlit run app.py` inside their own venv.
 
 In the app:
 
+- **Say what you're looking for**: press the microphone, speak, press it again.
+  Whisper turns the recording into text on this computer; the words appear in
+  the search box so you can fix one before it searches, and the recording is
+  dropped. The first voice search downloads the Whisper model (about 150 MB).
 - **Load sample data** (shown while the index is empty) for a quick demo.
 - **Sidebar › Add to your memory**: upload Chrome exports, PDFs, DOCX, TXT or
   screenshots. Screenshots are read with local OCR unless you tick the Gemini box.
@@ -76,8 +82,13 @@ In the app:
   every 10 seconds, while the app runs.
 - **Sidebar › Privacy**: patterns that are never indexed, and a button that
   deletes the whole index.
-- Each result shows a preview, source and date, why it matched, **Open** (the
-  web page or the file in its default app) and **Remove** (from the index only).
+- Keyword matches show at once with a small "Refining…" label, then the ranked
+  list replaces them.
+- Each result shows a preview image (screenshots), source and date, why it
+  matched, the matching part of the text, a **Related** row (items that share a
+  company, site or topic, or are close in meaning), **Open original** (the web
+  page or the file in its default app) and **Remove from index** (the original
+  stays).
 
 Streamlit's usage statistics are turned off in `.streamlit/config.toml`.
 
@@ -164,19 +175,29 @@ re-embeds once.
 
 ### Speed
 
-Measured with `python scripts/bench.py` (20 labelled queries; the right items
-hidden among generated filler that uses the same words; full table in
-[docs/benchmark.md](docs/benchmark.md)). Times include turning the query into
-a vector.
+Measured with `python scripts/bench.py`: 110 labelled queries over 36
+hand-written items (documents, pages, bookmarks, screenshots) hidden among
+generated filler that uses the same words; full table in
+[docs/benchmark.md](docs/benchmark.md). Each query has a kind: exact words (60),
+paraphrase (26), a remembered time (8), a remembered source or colour (11), and
+group queries with several right answers such as "my invoices and receipts" (5).
+Times include turning the query into a vector.
 
-| Search at 10,000 items | Typical (P50) | Slowest 5% (P95) | Right item in top 5 |
-|---|---:|---:|---:|
-| Before (every item scanned, hashing embedder) | 248 ms | 357 ms | 20/20 |
-| Now, hashing embedder | 5.5 ms | 15 ms | 20/20 |
-| Now, Model2Vec (default) | 5.5 ms | 17 ms | 20/20 |
-| Now, MiniLM | 78 ms | 136 ms | 20/20 |
+| Search at 10,000 items | Typical (P50) | Slowest 5% (P95) | Right item in top 5 | P@5 | Paraphrases found |
+|---|---:|---:|---:|---:|---:|
+| Model2Vec (default) | 5.6 ms | 21 ms | 95/110 | 0.86 | 18/26 |
+| MiniLM | 122 ms | 140 ms | 100/110 | 0.90 | 22/26 |
+| Hashing fallback | 7.7 ms | 27 ms | 94/110 | 0.85 | 15/26 |
 
-The model loads in 0.8 s (MiniLM: 4.8 s). What makes it fast:
+Before the speed-ups, search scanned every item: 248 ms at 10,000 items on
+the earlier 20-query set (now 5.5 ms). P@5 counts the right items in the top
+five out of min(5, number of right answers), so a group query scores fully only
+when all its answers are there. Exact words are nearly always found; the
+misses are mostly paraphrases ("internet login at the coffee shop" for a wifi
+password screenshot), where MiniLM is better but 20× slower. That trade-off,
+and a multilingual model for Hinglish, are the next quality steps.
+
+The model loads in about 1 s (MiniLM: 5.8 s). What makes it fast:
 
 * candidates come from indexes, so only a few hundred items are loaded and scored;
 * items found by keywords reuse their stored vectors instead of being embedded during the search;
@@ -223,7 +244,9 @@ search engine works across all of them:
 ## Privacy
 
 FindThat keeps its index on your machine. `data/`, `.env` and extension exports
-are git-ignored, so personal data never ends up in the repository.
+are git-ignored, so personal data never ends up in the repository. Voice
+recordings are transcribed in memory on this computer (`search/voice.py`,
+faster-whisper) and never written to disk or sent anywhere.
 
 ## Importing files (PDF, DOCX, TXT)
 

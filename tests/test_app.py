@@ -6,7 +6,9 @@ import pytest
 from PIL import Image
 
 import app_support
-from app_support import import_upload, load_demo, meta_line, open_original, preview
+from app_support import (
+    import_upload, load_demo, meta_line, open_original, preview, snippet, thumbnail,
+)
 from search import embeddings
 from search.retrieval import SearchEngine
 from storage.models import Item
@@ -19,6 +21,8 @@ def offline(monkeypatch, tmp_path):
     monkeypatch.setenv("FINDTHAT_EMBEDDER", "hash")
     embeddings.get_embedder.cache_clear()
     monkeypatch.chdir(tmp_path)  # uploads land in tmp_path/data, not the repo
+    import streamlit as st
+    st.cache_resource.clear()  # a fresh engine per test, not the previous test's
     yield
     embeddings.get_embedder.cache_clear()
 
@@ -93,9 +97,58 @@ def test_page_searches_filters_and_removes(tmp_path):
     page = " ".join(m.value for m in at.markdown)
     assert "Build for Bharat Hackathon" in page and "Why: Mentions hackathon" in page
 
-    remove = [b for b in at.button if b.label == "Remove"]
+    remove = [b for b in at.button if b.label == "Remove from index"]
     remove[0].click().run()
     assert sum(int(m.value) for m in at.metric) == 14
+
+
+def test_snippet_shows_where_the_query_word_is():
+    text = "Intro words. " * 40 + "The Schengen visa appointment is on 14 January. " + "More. " * 40
+    doc = Item(source_type="file", title="t.docx", content=text)
+    got = snippet(doc, ["visa"])
+    assert got.startswith("…") and "visa appointment" in got and len(got) <= 262
+    assert snippet(doc, ["nowhere"]) == preview(doc)
+    short = Item(source_type="file", title="s.txt", content="short visa note")
+    assert snippet(short, ["visa"]) == "short visa note"
+
+
+def test_thumbnail_is_small_and_missing_files_give_none(tmp_path):
+    big = tmp_path / "big.png"
+    Image.new("RGB", (2400, 1200), "purple").save(big)
+    small = Image.open(__import__("io").BytesIO(thumbnail(str(big))))
+    assert max(small.size) <= 480
+    assert thumbnail(str(tmp_path / "gone.png")) is None
+
+
+def test_cards_show_related_items_and_stage_one_results():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60).run()
+    next(b for b in at.button if b.label == "Load sample data").click().run()
+    at.text_input[0].input("langgraph").run()
+    assert not at.exception
+    page = " ".join(m.value for m in at.markdown)
+    assert "Related: " in page
+    assert "Refining" not in " ".join(c.value for c in at.caption)  # replaced by the ranked list
+
+
+def test_voice_search_fills_the_box_then_drops_the_recording(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    from search import voice
+
+    heard = []
+    monkeypatch.setattr(voice, "available", lambda: True)
+    monkeypatch.setattr(voice, "_model", lambda: object())
+    monkeypatch.setattr(voice, "transcribe", lambda audio: heard.append(audio) or "hackathon prize")
+
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60).run()
+    next(b for b in at.button if b.label == "Load sample data").click().run()
+    at.audio_input[0].set_value(("clip.wav", b"RIFF-fake-audio", "audio/wav")).run()
+    assert not at.exception
+    assert heard == [b"RIFF-fake-audio"]
+    assert at.text_input[0].value == "hackathon prize"  # editable before it searches
+    assert at.audio_input[0].value is None  # a fresh recorder: the clip is gone
+    assert "Build for Bharat Hackathon" in " ".join(m.value for m in at.markdown)
 
 
 def _png() -> bytes:
