@@ -1,11 +1,15 @@
 """The search bar: type or speak, move with the arrows, Enter to open, Esc to hide.
 
 Titles and text come from web pages and files, so every label showing them is
-plain text: Qt would otherwise render markup found in them.
+plain text: Qt would otherwise render markup found in them. The few labels
+with links (the source line, Related) escape every piece of page
+text, and their links carry only an index ("open", "rel:2"), never a URL
+taken from a page: opening still goes through the same checks as Enter.
 """
 
 from __future__ import annotations
 
+import html
 import webbrowser
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Callable
@@ -19,7 +23,7 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from app_support import is_web, meta_line, open_original, preview
+from app_support import is_web, meta_line, open_original, snippet
 from desktop.commands import could_become_command, parse_command
 from desktop.voice import Recorder, Transcriber, VoiceError
 
@@ -41,6 +45,25 @@ QScrollArea, #detail { border: none; background: transparent; }
 QLabel#muted { color: #6F6E77; font-size: 12px; }
 QLabel#title { font-size: 16px; font-weight: 700; }
 """
+
+
+
+def _link_label(name: str, on_click) -> QLabel:
+    """A label whose links call back with their href; text is escaped by callers."""
+    label = QLabel()
+    label.setTextFormat(Qt.TextFormat.RichText)
+    label.setWordWrap(True)
+    label.setOpenExternalLinks(False)
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
+    label.linkActivated.connect(on_click)
+    if name:
+        label.setObjectName(name)
+    return label
+
+
+def _short(text: str, limit: int = 60) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _label(name: str = "") -> QLabel:
@@ -86,6 +109,8 @@ class SearchWindow(QWidget):
         self.on_settings: Callable[[], None] = lambda: None
         self.hide_on_blur = True
         self.results: list = []
+        self._keywords: list[str] = []
+        self._related: list = []
         self._source = None
         self._last_query = ""
         self._search_seq = 0
@@ -162,12 +187,16 @@ class SearchWindow(QWidget):
         detail = QWidget(objectName="detail")
         side = QVBoxLayout(detail)
         self.title, self.meta = _label("title"), _label("muted")
+        self.link = _link_label("muted", self._link)  # the page or file, clickable
         self.snippet, self.why = _label(), _label("muted")
+        self.related = _link_label("muted", self._link)
         self.picture = QLabel(alignment=Qt.AlignmentFlag.AlignHCenter)
-        for widget in (self.title, self.meta, self.picture, self.snippet, self.why):
+        for widget in (self.title, self.link, self.meta, self.picture, self.snippet, self.why,
+                       self.related):
             side.addWidget(widget)
         side.addStretch()
         self.scroll = QScrollArea(widgetResizable=True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll.setWidget(detail)
         self.scroll.viewport().setStyleSheet("background: transparent;")
         right = QVBoxLayout()
@@ -313,12 +342,17 @@ class SearchWindow(QWidget):
                 self.status.setText(f"Search failed: {future.exception()}")
                 return
             response = future.result()
-            self._show_results(response.results)
+            self._keywords = response.query.keywords
+            results = response.results or response.hidden
+            self._show_results(results)
             n = len(response.results)
             note = f"{n} match{'es' if n != 1 else ''} · {response.elapsed_ms:.0f} ms"
             if "date" in response.relaxed_filters:
                 note += " · nothing from that time, showing the closest dates"
-            self.status.setText(note if n else "Nothing matches yet. Try other words you remember.")
+            if not n:
+                note = ("Nothing matches well. The closest anyway:" if results else
+                        "Nothing matches yet. Try other words you remember.")
+            self.status.setText(note)
 
         self.run(lambda: engine.search(text, source_filter=source), done)
 
@@ -337,16 +371,39 @@ class SearchWindow(QWidget):
 
     def _show_detail(self, row: int) -> None:
         hit = self.results[row] if 0 <= row < len(self.results) else None
-        self.title.setText(hit.item.title if hit else "")
-        self.meta.setText(f"{hit.strength} · {meta_line(hit.item)}" if hit else "")
-        self.snippet.setText(preview(hit.item, limit=600) if hit else "")
+        item = hit.item if hit else None
+        self.title.setText(item.title if item else "")
+        self.meta.setText(f"{hit.strength} · {meta_line(item)}" if hit else "")
+        self.snippet.setText(snippet(item, self._keywords, limit=600) if item else "")
         self.why.setText("Why: " + " · ".join(hit.reasons) if hit else "")
-        width = max(200, self.scroll.viewport().width() - 24)
+        self.link.setText(self._link_html(item) if item else "")
+        width = max(200, self.scroll.viewport().width() - 36)
         picture = load_picture(hit.item, width, 260) if hit else None
         self.picture.setPixmap(picture or QPixmap())
         self.picture.setVisible(picture is not None)
+        self._related = self.library.engine.related(item.id) if item and self.library else []
+        self.related.setText("Related: " + " · ".join(
+            f"<a href='rel:{n}'>{html.escape(_short(other.title, 40))}</a>"
+            for n, other in enumerate(self._related)) if self._related else "")
         self.open_button.setVisible(hit is not None)
         self.remove_button.setVisible(hit is not None)
+
+    @staticmethod
+    def _link_html(item) -> str:
+        ref = item.original_reference
+        if is_web(ref):
+            return f"<a href='open'>{html.escape(_short(ref, 70))}</a>"
+        if ref:
+            return f"<a href='open'>Open {html.escape(_short(ref.replace(chr(92), '/').rsplit('/', 1)[-1], 60))}</a>"
+        return ""
+
+    def _link(self, href: str) -> None:
+        """A click on a link in the detail panel."""
+        kind, _, number = href.partition(":")
+        if kind == "open":
+            self.open_result()
+        elif kind == "rel" and number.isdigit() and int(number) < len(self._related):
+            self._open_item(self._related[int(number)])
 
     # --- acting on results ------------------------------------------------
     def open_result(self, index: int | None = None) -> None:
@@ -356,7 +413,10 @@ class SearchWindow(QWidget):
         if not 0 <= row < len(self.results):
             self.status.setText("There is no such result to open.")
             return
-        ref = self.results[row].item.original_reference
+        self._open_item(self.results[row].item)
+
+    def _open_item(self, item) -> None:
+        ref = item.original_reference
         # Only web addresses and existing files are opened, never other schemes.
         opened = bool(self.open_url(ref)) if is_web(ref) else open_original(ref)
         if opened:

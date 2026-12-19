@@ -30,6 +30,7 @@ Shared parts:
 | Local app (Streamlit) and launchers | `app.py`, `app_support.py`, `run.*` | ✅ in `main` |
 | Voice search (local Whisper), staged results, richer result cards | `search/voice.py`, `app.py` | ✅ in `main` |
 | Benchmark: 110 labelled queries, Hit@5, MRR, Precision@5 | `scripts/bench.py`, `scripts/bench_cases.py` | ✅ in `main` |
+| Hybrid search: local picture understanding (CLIP), rank fusion, relevance gate, photo and no-answer benchmark, end-to-end test | `search/vision.py`, `search/rerank.py`, `tests/test_end_to_end.py`, `scripts/e2e_smoke.py` | 🔄 in review |
 
 Every source returns a list of `Item`s (see below), so each feature can be
 built and tested on its own before search and the interface are ready.
@@ -77,7 +78,10 @@ In the app:
   dropped. The first voice search downloads the Whisper model (about 150 MB).
 - **Load sample data** (shown while the index is empty) for a quick demo.
 - **Sidebar › Add to your memory**: upload Chrome exports, PDFs, DOCX, TXT or
-  screenshots. Screenshots are read with local OCR unless you tick the Gemini box.
+  screenshots. Screenshots are read with local OCR unless you tick the Gemini box,
+  and a local picture model sees what is in them, so a photo with no text is found
+  by "an image with coffee on it" (about 350 MB, downloaded with the first picture).
+- Titles of pages from Chrome are links: one click opens the page.
 - **Sidebar › Watch folders**: index new files in the folders you choose,
   every 10 seconds, while the app runs.
 - **Sidebar › Privacy**: patterns that are never indexed, and a button that
@@ -109,6 +113,11 @@ use **Settings › Quit FindThat** or the tray icon.
 Type or say what you remember. A few phrases are actions instead of searches:
 "open", "open the second one", "only screenshots" (or files, history,
 bookmarks), "show everything", "settings", "clear search" and "close".
+
+The panel on the right shows the selected result: the picture for a screenshot
+or photo, the title as a link (pages open in your browser, files in their app),
+the part that matched, why it matched, and related items you can click. When nothing matches
+well it says so and lists the three closest.
 
 Voice is push-to-talk: the microphone is on only after you ask, and stops when
 you pause. Speech is transcribed on your computer by faster-whisper; audio is
@@ -171,25 +180,57 @@ python -m search.retrieval --import demo_data/*.json
 python -m search.retrieval "that job posting needing LangGraph"
 ```
 
-How a query is answered:
+How a query is answered (hybrid retrieval, all on this computer):
+
+```
+query ─► understand ─► 4 retrievers ─► rank fusion ─► score + explain ─► relevance gate ─► results
+          (dates,       meaning (vectors)    (RRF)       (meaning, words,    (nothing weak
+           sources,     words (FTS5/BM25)                 time, colours,      is shown)
+           colours)     entity links                      picture)
+                        pictures (CLIP)
+```
 
 1. **Understand it** (`search/query_parser.py`, offline rules): dates such as
-   "yesterday", "last week" or "3 days ago"; source words ("screenshot", "PDF",
-   "bookmarked") become filters, vaguer ones ("website", "visited") only nudge
-   the ranking; colours; keywords.
-2. **Find candidates** from three indexes, never by reading every item: the
+   "yesterday", "last week", "3 days ago", "on Tuesday", "in March", "on 14 March"
+   or "on the 14th"; source words ("screenshot", "PDF", "bookmarked") become
+   filters, vaguer ones ("website", "visited") only nudge the ranking; colours;
+   keywords. A month name only counts after "in", "on", "from" and the like, so
+   "may I see" and "march forward" are not dates.
+2. **Find candidates** from four retrievers, never by reading every item: the
    200 nearest items by meaning (exact, in memory), up to 500 items with a
-   keyword (SQLite FTS5), and items linked to an entity the query names
-   (a technology, site, name, tag or colour; `storage/entities.py`). The
-   entity links also tie one thing together across sources, e.g. a screenshot
-   of a job post and the careers page ("Linked by Acme Labs").
-3. **Rank** (`search/ranking.py`) with the spec's weights: meaning 55%,
-   keywords 25% (rare words count more), time 15%, colours and source hints 5%.
-   If nothing falls in the remembered dates, the date filter is relaxed and
-   reported instead of returning nothing.
-4. **Explain**: each result has reasons ("Mentions hackathon, prize",
+   keyword (SQLite FTS5), items linked to an entity the query names (a
+   technology, site, name, tag or colour; `storage/entities.py`), and, when the
+   query is about a picture ("image", "photo", "screenshot", a colour), the 50
+   screenshots whose **picture** is closest to the words. The entity links also
+   tie one thing together across sources, e.g. a screenshot of a job post and
+   the careers page ("Linked by Acme Labs").
+3. **See pictures** (`search/vision.py`): every screenshot or photo is turned
+   into a CLIP vector on this computer when it is indexed (about 40 ms each),
+   and gets labels from a list of about 250 everyday things ("coffee", "cat",
+   "receipt", "beach"...) as tags. So a photo with no text at all is found by
+   "I have an image with coffee on it", and says "Picture shows coffee". Nothing
+   leaves the machine; screenshots indexed before this are done in the background
+   at start-up.
+4. **Rank** (`search/ranking.py`) with the spec's weights: meaning 55%,
+   keywords 25% (rare words count more), time 15%, colours and source hints 5%;
+   a clear picture match counts as meaning. The four lists are also merged with
+   reciprocal rank fusion (`search/rerank.py`), which settles ties between
+   items each retriever ranks differently. If nothing falls in the remembered
+   dates, the date filter is relaxed and reported instead of returning nothing.
+5. **Gate**: a result is shown only if it is clearly related on some signal
+   (meaning, a rare keyword, or a clear picture match). For "xylophone repair
+   manual" you get "Nothing matches well" and, behind a toggle, the three
+   closest items, instead of ten "Loosely related" ones. Thresholds were set on
+   the benchmark below: they keep 107 of 109 right answers and leave 13 of 15
+   no-answer queries empty.
+6. **Explain**: each result has reasons ("Mentions hackathon, prize",
    "Seen 2 days ago, matching “last week”") and a strength label. A document
-   appears once, with its best-matching section.
+   appears once, with its best-matching section. `response.timings` has the
+   milliseconds of every stage.
+
+A cross-encoder reranker (`Xenova/ms-marco-MiniLM-L-6-v2`, about 80 MB) can
+reorder the results with `FINDTHAT_RERANK=1`, but it is off by default: on the benchmark it found at most one more right item
+out of 115 while adding about 100 ms to every search.
 
 Embeddings come from the local Model2Vec model `minishlab/potion-base-8M`
 (about 30 MB, downloaded on first use, then offline). It is static, so turning
@@ -202,19 +243,25 @@ re-embeds once.
 
 ### Speed
 
-Measured with `python scripts/bench.py`: 110 labelled queries over 36
-hand-written items (documents, pages, bookmarks, screenshots) hidden among
-generated filler that uses the same words; full table in
+Measured with `python scripts/bench.py --photos <folder>`: 115 labelled queries
+over 39 hand-written items (documents, pages, bookmarks, screenshots, photos
+without text) hidden among generated filler that uses the same words, plus 15
+queries with no right answer; full table, and what each stage adds, in
 [docs/benchmark.md](docs/benchmark.md). Each query has a kind: exact words (60),
-paraphrase (26), a remembered time (8), a remembered source or colour (11), and
-group queries with several right answers such as "my invoices and receipts" (5).
-Times include turning the query into a vector.
+paraphrase (26), a remembered time (8), a remembered source or colour (11),
+group queries with several right answers such as "my invoices and receipts" (5)
+and photos described in words (5). Times include turning the query into a vector.
 
-| Search at 10,000 items | Typical (P50) | Slowest 5% (P95) | Right item in top 5 | P@5 | Paraphrases found |
-|---|---:|---:|---:|---:|---:|
-| Model2Vec (default) | 5.6 ms | 21 ms | 95/110 | 0.86 | 18/26 |
-| MiniLM | 122 ms | 140 ms | 100/110 | 0.90 | 22/26 |
-| Hashing fallback | 7.7 ms | 27 ms | 94/110 | 0.85 | 15/26 |
+| Search at 10,000 items | Typical (P50) | Slowest 5% (P95) | Right item in top 5 | P@5 | Paraphrases | Photos | No-answer queries left empty |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Model2Vec (default) | 5.6 ms | 47 ms | 100/115 | 0.87 | 18/26 | 5/5 | 12/15 |
+| MiniLM | 116 ms | 140 ms | 102/115 | 0.88 | 19/26 | 5/5 | 13/15 |
+| Hashing fallback | 7.4 ms | 46 ms | 88/115 | 0.76 | 8/26 | 5/5 | 13/15 |
+
+What each stage adds (Model2Vec, 10,000 items): vectors alone find 91/115;
+keywords bring it to 101; the relevance gate costs one right answer but leaves
+12 of 15 no-answer queries empty instead of showing 10 weak results each. The
+slow 5% are picture queries, which also encode the query with CLIP (about 20 ms).
 
 Before the speed-ups, search scanned every item: 248 ms at 10,000 items on
 the earlier 20-query set (now 5.5 ms). P@5 counts the right items in the top
@@ -273,7 +320,8 @@ search engine works across all of them:
 FindThat keeps its index on your machine. `data/`, `.env` and extension exports
 are git-ignored, so personal data never ends up in the repository. Voice
 recordings are transcribed in memory on this computer (`search/voice.py`,
-faster-whisper) and never written to disk or sent anywhere.
+faster-whisper) and never written to disk or sent anywhere. Pictures are
+understood by a local CLIP model.
 
 ## Importing files (PDF, DOCX, TXT)
 
