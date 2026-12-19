@@ -1,0 +1,37 @@
+{
+  "type": "findthat-export",
+  "version": 1,
+  "exported_at": "2026-12-19T10:06:00Z",
+  "bookmarks": [
+    {
+      "url": "https://www.anthropic.com/engineering/building-effective-agents",
+      "title": "Building effective agents",
+      "dateAdded": 1797026400000,
+      "folder": "Bookmarks bar / AI agents"
+    },
+    {
+      "url": "https://langchain-ai.github.io/langgraph/concepts/multi_agent/",
+      "title": "Multi-agent systems — LangGraph",
+      "dateAdded": 1797282900000,
+      "folder": "Bookmarks bar / AI agents"
+    },
+    {
+      "url": "https://jobs.example-acmelabs.com/careers/ai-engineering-intern",
+      "title": "AI Engineering Intern — Acme Labs",
+      "dateAdded": 1797101100000,
+      "folder": "Other bookmarks / Internships"
+    },
+    {
+      "url": "https://streamlit.io/gallery",
+      "title": "Streamlit App Gallery",
+      "dateAdded": 1797339600000,
+      "folder": "Bookmarks bar / Hackathon"
+    },
+    {
+      "url": "javascript:void(0)",
+      "title": "Bookmarklet",
+      "dateAdded": 1796119200000,
+      "folder": "Bookmarks bar"
+    }
+  ]
+}
