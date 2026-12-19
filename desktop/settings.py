@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QFileDialog, QLabel, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout,
+    QApplication, QCheckBox, QDialog, QFileDialog, QLabel, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout,
 )
 
 from app_support import ACCEPTED_UPLOADS, ImportReport, import_upload, load_demo
@@ -73,6 +73,7 @@ class SettingsDialog(QDialog):
         note = QLabel("Your index lives in the data folder on this computer. Voice is transcribed "
                       "here too. Nothing is uploaded unless you tick the Gemini box.", wordWrap=True)
         layout.addWidget(note)
+        self.quit_button = button("Quit FindThat", QApplication.quit)
 
     def _say(self, text: str) -> None:
         self.message.setText(text)

@@ -10,8 +10,10 @@ import webbrowser
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Callable
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QGuiApplication, QIcon, QImageReader, QKeySequence, QPixmap, QShortcut,
+)
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QPushButton, QScrollArea, QVBoxLayout, QWidget,
@@ -48,6 +50,27 @@ def _label(name: str = "") -> QLabel:
     if name:
         label.setObjectName(name)
     return label
+
+
+def load_picture(item, width: int, height: int) -> QPixmap | None:
+    """A screenshot scaled to fit, or None when there is no readable image."""
+    if item.source_type != "screenshot" or is_web(item.original_reference):
+        return None
+    reader = QImageReader(item.original_reference)
+    reader.setAutoTransform(True)  # photos of screens carry a rotation flag
+    size = reader.size()
+    if size.isValid() and (size.width() > width or size.height() > height):
+        # Scale while decoding, so a very tall page capture stays cheap.
+        side = max(width, height) if reader.transformation().value & 4 else None
+        box = QSize(side, side) if side else QSize(width, height)
+        reader.setScaledSize(size.scaled(box, Qt.AspectRatioMode.KeepAspectRatio))
+    image = reader.read()
+    if image.isNull():
+        return None
+    if image.width() > width or image.height() > height:
+        image = image.scaled(width, height, Qt.AspectRatioMode.KeepAspectRatio,
+                             Qt.TransformationMode.SmoothTransformation)
+    return QPixmap.fromImage(image)
 
 
 class SearchWindow(QWidget):
@@ -102,11 +125,14 @@ class SearchWindow(QWidget):
         self.mic.clicked.connect(self.toggle_voice)
         settings = QPushButton("Settings", toolTip="Settings (Ctrl+,)")
         settings.clicked.connect(lambda: self.on_settings())
-        for button in (self.mic, settings):
+        close = QPushButton("✕", objectName="close", toolTip="Hide (Esc)")
+        close.clicked.connect(self.hide)
+        for button in (self.mic, settings, close):
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         top.addWidget(self.input, 1)
         top.addWidget(self.mic)
         top.addWidget(settings)
+        top.addWidget(close)
         layout.addLayout(top)
 
         chips = QHBoxLayout()
@@ -126,6 +152,7 @@ class SearchWindow(QWidget):
         body = QHBoxLayout()
         self.list = QListWidget()
         self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.list.setIconSize(QSize(64, 44))
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.list.currentRowChanged.connect(self._show_detail)
@@ -136,7 +163,8 @@ class SearchWindow(QWidget):
         side = QVBoxLayout(detail)
         self.title, self.meta = _label("title"), _label("muted")
         self.snippet, self.why = _label(), _label("muted")
-        for widget in (self.title, self.meta, self.snippet, self.why):
+        self.picture = QLabel(alignment=Qt.AlignmentFlag.AlignHCenter)
+        for widget in (self.title, self.meta, self.picture, self.snippet, self.why):
             side.addWidget(widget)
         side.addStretch()
         self.scroll = QScrollArea(widgetResizable=True)
@@ -200,6 +228,11 @@ class SearchWindow(QWidget):
             self.status.setText("Voice cancelled.")
         else:
             self.hide()
+
+    def mousePressEvent(self, event) -> None:
+        # No title bar, so dragging any empty part of the window moves it.
+        if event.button() == Qt.MouseButton.LeftButton and self.windowHandle():
+            self.windowHandle().startSystemMove()
 
     def hideEvent(self, event) -> None:
         self.cancel_voice()  # the microphone never stays on behind a hidden window
@@ -295,6 +328,9 @@ class SearchWindow(QWidget):
         for hit in results:
             title = " ".join(hit.item.title.split())
             entry = QListWidgetItem(f"{title}\n{meta_line(hit.item)}")
+            thumbnail = load_picture(hit.item, 64, 44)
+            if thumbnail:
+                entry.setIcon(QIcon(thumbnail))
             self.list.addItem(entry)
         self.list.setCurrentRow(0 if results else -1)
         self._show_detail(self.list.currentRow())
@@ -305,6 +341,10 @@ class SearchWindow(QWidget):
         self.meta.setText(f"{hit.strength} · {meta_line(hit.item)}" if hit else "")
         self.snippet.setText(preview(hit.item, limit=600) if hit else "")
         self.why.setText("Why: " + " · ".join(hit.reasons) if hit else "")
+        width = max(200, self.scroll.viewport().width() - 24)
+        picture = load_picture(hit.item, width, 260) if hit else None
+        self.picture.setPixmap(picture or QPixmap())
+        self.picture.setVisible(picture is not None)
         self.open_button.setVisible(hit is not None)
         self.remove_button.setVisible(hit is not None)
 
