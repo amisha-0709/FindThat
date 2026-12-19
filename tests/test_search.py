@@ -191,6 +191,13 @@ def test_missing_vectors_are_rebuilt_on_start(tmp_path):
     assert SearchEngine(tmp_path, prefer_chroma=False).vectors.count() == 12
 
 
+def test_stale_vectors_are_dropped_on_start(tmp_path):
+    e = SearchEngine(tmp_path, prefer_chroma=False)
+    e.index(demo_items())
+    e.db.delete([e.db.all()[0].id])  # as if the app stopped between the two deletes
+    assert SearchEngine(tmp_path, prefer_chroma=False).vectors.count() == 11
+
+
 def test_background_indexing_while_searching(engine):
     """The watcher calls index/remove from its own thread while the UI searches."""
     errors = []

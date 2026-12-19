@@ -103,8 +103,10 @@ class SearchEngine:
 
     # --- indexing (the unified pipeline every source goes through) ---------
     def _sync_vectors(self) -> None:
-        """Embed items that have no vector yet, e.g. after switching models."""
+        """Rebuild the vectors if they no longer match the items (a crash
+        between the two writes, a deleted vectors folder, a new model)."""
         if self.vectors.count() != self.db.count():
+            self.vectors.clear()  # also drops vectors of items no longer stored
             self._embed(self.db.all())
 
     def _embed(self, items: list[Item]) -> None:
