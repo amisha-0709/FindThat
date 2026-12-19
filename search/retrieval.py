@@ -11,6 +11,12 @@
 `index` and `remove` match the callbacks of the background watcher
 (`on_index=engine.index, on_remove=engine.remove`), and every call is
 thread-safe, so the watcher can index while the app searches.
+
+Speed: a search never reads every item. Candidates come from three indexes
+(vectors in memory, the SQLite FTS5 keyword index, entity links), only those
+are loaded and scored, keyword-only candidates reuse their stored vectors
+instead of being embedded again, and query vectors are cached.
+`python scripts/bench.py` measures it.
 """
 
 from __future__ import annotations
@@ -18,18 +24,27 @@ from __future__ import annotations
 import fnmatch
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from search.embeddings import get_embedder
 from search.query_parser import ParsedQuery, parse_query
-from search.ranking import Doc, Scored, idf_table, keyword_score, score_item
+import math
+
+import numpy as np
+
+from search.ranking import Doc, Scored, score_item
+from storage import entities as entity_extractor
 from storage.database import Database
 from storage.models import Item
 from storage.vector_store import open_vector_store
 
 SEMANTIC_CANDIDATES = 200
+KEYWORD_CANDIDATES = 500   # best BM25 matches considered for keyword scoring
+ENTITY_CANDIDATES = 100
+QUERY_CACHE_SIZE = 256
 DATE_GRACE = timedelta(days=1)
 
 
@@ -75,7 +90,7 @@ def _when(item: Item) -> datetime | None:
 
 
 class SearchEngine:
-    def __init__(self, data_dir: str | Path | None = "data", prefer_chroma: bool = True):
+    def __init__(self, data_dir: str | Path | None = "data", prefer_chroma: bool = False):
         """``data_dir=None`` keeps everything in memory (tests, demos)."""
         self.data_dir = Path(data_dir) if data_dir else None
         self._lock = threading.RLock()
@@ -86,6 +101,7 @@ class SearchEngine:
             self.embedder.name,
             prefer_chroma=prefer_chroma,
         )
+        self._query_cache: OrderedDict[str, np.ndarray] = OrderedDict()
         self._sync_vectors()
 
     # --- privacy settings ------------------------------------------------
@@ -133,7 +149,7 @@ class SearchEngine:
                 else:
                     batch[it.id] = it
             keep = list(batch.values())
-            self.db.upsert(keep)
+            self.db.upsert(keep, {it.id: entity_extractor.extract(it) for it in keep})
             self._embed(keep)
             return IndexReport(len(keep), excluded, empty)
 
@@ -152,9 +168,31 @@ class SearchEngine:
         with self._lock:
             self.db.clear()
             self.vectors.clear()
+            self._query_cache.clear()
 
     def counts(self) -> dict[str, int]:
         return self.db.counts()
+
+    def query_vector(self, text: str) -> np.ndarray:
+        """Embedding of a query, cached: repeated and refined searches skip the model."""
+        key = " ".join(text.lower().split())
+        with self._lock:
+            hit = self._query_cache.get(key)
+            if hit is not None:
+                self._query_cache.move_to_end(key)
+                return hit
+            vector = self.embedder.encode([key])[0]
+            self._query_cache[key] = vector
+            if len(self._query_cache) > QUERY_CACHE_SIZE:
+                self._query_cache.popitem(last=False)
+            return vector
+
+    def linked_items(self, text: str, source_type: str | None = None) -> dict[str, list[str]]:
+        """Items linked to entities the query names: id -> entity labels."""
+        known = self.db.entities_named(entity_extractor.query_candidates(text))
+        if not known:
+            return {}
+        return self.db.entity_items(known, source_type, ENTITY_CANDIDATES)
 
     # --- search ----------------------------------------------------------
     def search(self, text: str, source_filter: str | None = None, limit: int = 10,
@@ -166,19 +204,23 @@ class SearchEngine:
             q.source_type = source_filter
 
         with self._lock:
-            all_items = self.db.all()
-            if not all_items or not text.strip():
+            total = self.db.count()
+            if not total or not text.strip():
                 return SearchResponse(q, [], 0.0, [])
-            qvec = self.embedder.encode([q.semantic_query])[0]
+            qvec = self.query_vector(q.semantic_query)
             semantic = self.vectors.query(qvec, SEMANTIC_CANDIDATES, q.source_type)
+            keyword_ids = self.db.keyword_candidates(q.keywords, q.source_type, KEYWORD_CANDIDATES)
+            linked = self.linked_items(q.semantic_query, q.source_type)
 
-        docs = {it.id: Doc.of(it) for it in all_items}
-        idf = idf_table(list(docs.values()), q.keywords)
-
-        # Candidates: semantic neighbours plus anything with a keyword hit.
-        candidate_ids = {i for i in semantic if i in docs}
-        if q.keywords:
-            candidate_ids |= {i for i, d in docs.items() if keyword_score(d, q.keywords, idf)[0] > 0}
+        # Only candidates are loaded and scored, never every item.
+        candidate_ids = list(dict.fromkeys([*semantic, *keyword_ids, *linked]))
+        items = self.db.get_many(candidate_ids)
+        docs = {i: Doc.of(items[i]) for i in candidate_ids if i in items}
+        idf = {kw: math.log(1 + total / (1 + self.db.keyword_doc_count(kw))) for kw in q.keywords}
+        candidate_ids = [i for i in candidate_ids if i in docs]
+        # Found only by the keyword index, which is a superset: kept below only
+        # if a keyword really matches.
+        keyword_only = {i for i in keyword_ids if i not in semantic and i not in linked}
 
         relaxed: list[str] = []
         candidates = [docs[i] for i in candidate_ids]
@@ -192,13 +234,22 @@ class SearchEngine:
             else:
                 relaxed.append("date")  # nothing in that window: rank by date instead
 
-        missing = [d for d in candidates if d.item.id not in semantic]
-        if missing:  # keyword-only candidates still need a semantic score
-            vecs = self.embedder.encode([d.item.search_text() for d in missing])
-            for d, v in zip(missing, vecs):
-                semantic[d.item.id] = float(v @ qvec)
+        missing = [d.item.id for d in candidates if d.item.id not in semantic]
+        if missing:  # keyword- or link-only candidates: use their stored vectors
+            semantic.update(self.vectors.similarities(missing, qvec))
+            still = [docs[i] for i in missing if i not in semantic]
+            if still:  # no stored vector (should not happen): embed them
+                vecs = self.embedder.encode([d.item.search_text() for d in still])
+                for d, v in zip(still, vecs):
+                    semantic[d.item.id] = float(v @ qvec)
 
         scored = [score_item(d, semantic.get(d.item.id, 0.0), q, idf, now) for d in candidates]
+        scored = [s for s in scored if s.item.id not in keyword_only or s.parts["keyword"] > 0]
+        for s in scored:  # name the entity links behind a result, unless "Mentions" already does
+            said = " ".join(s.reasons[:1]).lower()
+            labels = [label for label in linked.get(s.item.id, []) if label.lower() not in said]
+            if labels:
+                s.reasons.insert(1, "Linked by " + ", ".join(labels[:4]))
         scored.sort(key=lambda s: s.score, reverse=True)
 
         # One result per document: keep its best-matching chunk.
