@@ -25,7 +25,7 @@ Shared parts:
 | Part | Folder | Status |
 |---|---|---|
 | Common item schema | `storage/models.py` | ✅ in `main` |
-| Storage (SQLite + ChromaDB) | `storage/database.py`, `storage/vector_store.py` | ✅ in review |
+| Storage (SQLite + FTS5 keyword index + entity links + in-memory vectors) | `storage/database.py`, `storage/vector_store.py`, `storage/entities.py` | ✅ in `main`; speed-ups in review |
 | Embeddings, hybrid search and ranking | `search/` | ✅ in review |
 | Local app (Streamlit) and launchers | `app.py`, `app_support.py`, `run.*` | ✅ in review |
 
@@ -63,7 +63,7 @@ the launcher for your system:
 | Linux | `./run.sh` |
 
 The first start creates `.venv` and installs the requirements (a few minutes,
-plus about 90 MB for the search model). After that it opens the app in your
+plus about 30 MB for the search model). After that it opens the app in your
 browser at `http://localhost:8501`, reachable from this computer only.
 Developers can also run `streamlit run app.py` inside their own venv.
 
@@ -112,7 +112,8 @@ not page contents or screenshots, so history is searchable by those.
 Every source goes through one pipeline, `SearchEngine.index(items)`: it drops
 items that match your privacy exclusions or have no text, de-duplicates by id
 (re-importing updates an item instead of copying it), stores the item in SQLite
-and its vector in ChromaDB, all under `data/` on your machine.
+its keyword index and entity links in the same SQLite file, and its vector
+in `data/vectors/`, all under `data/` on your machine.
 
 ```python
 from search.retrieval import SearchEngine
@@ -138,8 +139,12 @@ How a query is answered:
    "yesterday", "last week" or "3 days ago"; source words ("screenshot", "PDF",
    "bookmarked") become filters, vaguer ones ("website", "visited") only nudge
    the ranking; colours; keywords.
-2. **Find candidates**: the 200 nearest items by meaning, plus every item that
-   contains a keyword.
+2. **Find candidates** from three indexes, never by reading every item: the
+   200 nearest items by meaning (exact, in memory), up to 500 items with a
+   keyword (SQLite FTS5), and items linked to an entity the query names
+   (a technology, site, name, tag or colour; `storage/entities.py`). The
+   entity links also tie one thing together across sources, e.g. a screenshot
+   of a job post and the careers page ("Linked by Acme Labs").
 3. **Rank** (`search/ranking.py`) with the spec's weights: meaning 55%,
    keywords 25% (rare words count more), time 15%, colours and source hints 5%.
    If nothing falls in the remembered dates, the date filter is relaxed and
@@ -148,10 +153,42 @@ How a query is answered:
    "Seen 2 days ago, matching “last week”") and a strength label. A document
    appears once, with its best-matching section.
 
-Embeddings come from the local `all-MiniLM-L6-v2` model (about 90 MB,
-downloaded on first use, then offline). If it can't be loaded, a weaker
-built-in hashing embedder keeps search working; tests use it on purpose
-(`FINDTHAT_EMBEDDER=hash`).
+Embeddings come from the local Model2Vec model `minishlab/potion-base-8M`
+(about 30 MB, downloaded on first use, then offline). It is static, so turning
+a query into a vector takes about a millisecond and needs no torch. For the
+heavier `all-MiniLM-L6-v2`, `pip install sentence-transformers` and set
+`FINDTHAT_EMBEDDER=minilm`. If no model can be loaded, a weaker built-in
+hashing embedder keeps search working; tests use it on purpose
+(`FINDTHAT_EMBEDDER=hash`). Each model keeps its own vectors, so switching
+re-embeds once.
+
+### Speed
+
+Measured with `python scripts/bench.py` (20 labelled queries; the right items
+hidden among generated filler that uses the same words; full table in
+[docs/benchmark.md](docs/benchmark.md)). Times include turning the query into
+a vector.
+
+| Search at 10,000 items | Typical (P50) | Slowest 5% (P95) | Right item in top 5 |
+|---|---:|---:|---:|
+| Before (every item scanned, hashing embedder) | 248 ms | 357 ms | 20/20 |
+| Now, hashing embedder | 5.5 ms | 15 ms | 20/20 |
+| Now, Model2Vec (default) | 5.5 ms | 17 ms | 20/20 |
+| Now, MiniLM | 78 ms | 136 ms | 20/20 |
+
+The model loads in 0.8 s (MiniLM: 4.8 s). What makes it fast:
+
+* candidates come from indexes, so only a few hundred items are loaded and scored;
+* items found by keywords reuse their stored vectors instead of being embedded during the search;
+* vectors sit in one NumPy matrix in memory: exact, and a few ms at 10,000 items.
+  ChromaDB is still supported with `SearchEngine("data", prefer_chroma=True)`;
+* repeated queries reuse their vector (cache of 256);
+* SQLite runs in WAL mode, so the watcher can write while the app searches.
+
+With the user's consent, the watcher indexes new screenshots with local OCR at
+once and asks Gemini for a description in the background (`search/enrich.py`),
+so a screenshot is searchable in about a second. Replies are cached by image
+hash, so an image is never sent twice.
 
 `engine.index` and `engine.remove` fit the background watcher's
 `on_index`/`on_remove` callbacks, and are safe to call from its thread while
@@ -284,7 +321,7 @@ python -m ingestion.watcher ~/Documents ~/Downloads --once
 | Chrome history and bookmarks (Amisha) | `parse_chrome_file(bytes)`; the extension saves exports to Downloads | Indexes each new export automatically. Ids are per URL, so a newer export updates pages instead of duplicating them. Deleting an export from Downloads keeps the history it imported. |
 | Screenshots (Manish) | `process_screenshots([path], consent=...)` | Indexes new screenshots as they appear. Cloud vision only with the user's consent, else local OCR. Ids come from the image's bytes, so the same screenshot in two folders is one item, and it stays searchable until the last copy is deleted. |
 | Files (Justin) | `ingest_document(path)` | Indexes new and changed documents, replaces the old chunks of a changed file, and removes a deleted file's chunks. |
-| Storage and search (to do) | needs `upsert(items)` and `delete(ids)` | Connect them as `Watcher(folders, on_index=store.upsert, on_remove=store.delete)`. Every source arrives as the same `Item`, so search needs nothing source-specific. |
+| Storage and search | `SearchEngine.index(items)` and `SearchEngine.remove(ids)` | Connected as `Watcher(folders, on_index=engine.index, on_remove=engine.remove)`. Every source arrives as the same `Item`, so search needs nothing source-specific. With consent, `enrich=enricher.submit` adds Gemini descriptions to screenshots in the background. |
 | Streamlit app (to do) | asks the user for folders and screenshot consent | Starts `watcher.start()` once (e.g. in `st.cache_resource`), shows `ScanReport` errors and warnings, and calls `watcher.forget(path)` when a user removes a file's result. |
 
 Uploads made in the app go to the same functions, so an uploaded file and a

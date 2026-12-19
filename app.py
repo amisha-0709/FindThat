@@ -19,6 +19,7 @@ from app_support import (
     open_original, preview,
 )
 from ingestion.watcher import Watcher, suggested_folders
+from search.enrich import Enricher
 from search.retrieval import SearchEngine
 from storage.models import SOURCE_LABELS
 
@@ -52,6 +53,15 @@ SOURCES = {"All sources": None, "Screenshots": "screenshot", "History": "history
 @st.cache_resource(show_spinner="Loading the search model (first start takes a moment)…")
 def get_engine() -> SearchEngine:
     return SearchEngine(DATA_DIR)
+
+
+@st.cache_resource
+def get_enricher() -> Enricher:
+    """Adds Gemini descriptions to watched screenshots in the background, so
+    they are searchable from local OCR first (used only with consent)."""
+    enricher = Enricher(get_engine())
+    enricher.start()
+    return enricher
 
 
 @st.cache_resource
@@ -101,7 +111,8 @@ with st.sidebar:
             else:
                 watcher = Watcher(folders, on_index=engine.index, on_remove=engine.remove,
                                   state_path=DATA_DIR / "watch_state.json",
-                                  screenshot_consent=consent)
+                                  screenshot_consent=consent,
+                                  enrich=get_enricher().submit if consent else None)
 
                 def remember(report, state=state):
                     if report.changed:

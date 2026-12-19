@@ -6,8 +6,9 @@ bookmarks. Hackathon MVP: one pull request per feature, owners in README.md.
 ## Layout
 - `storage/models.py`: the `Item` every source returns. Change it only with care: all sources and the index depend on it.
 - `ingestion/`: one module per source; each returns `list[Item]` and stores nothing.
-- `storage/database.py` (SQLite, source of truth) and `storage/vector_store.py` (ChromaDB, NumPy fallback).
-- `search/`: `query_parser` (offline rules) → `retrieval.SearchEngine` (index, remove, search) → `ranking` (weights 0.55/0.25/0.15/0.05 from the spec).
+- `storage/database.py` (SQLite, source of truth, plus the FTS5 keyword index, entity links and vision cache), `storage/entities.py` (rule-based entity extraction) and `storage/vector_store.py` (NumPy in memory by default, ChromaDB optional).
+- `search/`: `query_parser` (offline rules) → `retrieval.SearchEngine` (index, remove, search; candidates from vectors, FTS5 and entity links, never a scan of every item) → `ranking` (weights 0.55/0.25/0.15/0.05 from the spec). `embeddings` (Model2Vec default), `enrich` (background Gemini descriptions for screenshots).
+- `scripts/bench.py`: search latency and Hit@5 benchmark; results in `docs/benchmark.md`.
 - `app.py` (Streamlit page, drawing only) and `app_support.py` (imports, demo data, open/preview; tested in `tests/test_app.py` with Streamlit's AppTest). Launchers: `run.bat`, `run.command`, `run.sh`.
 - `extension/`: Chrome MV3 extension that exports history and bookmarks as JSON.
 

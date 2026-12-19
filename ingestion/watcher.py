@@ -27,6 +27,9 @@ What it indexes, by file type:
   once that module is in the checkout. Until then images are skipped, not
   failed. Screenshots are read with local OCR unless the user opted in with
   `screenshot_consent=True`; only then may they go to the cloud vision model.
+  With an `enrich` callback (search/enrich.py), consented screenshots are
+  indexed with local OCR first, so they are searchable in about a second, and
+  the slower cloud description replaces that entry in the background.
 
 Any other handler can be added with `watcher.add_handler(...)`.
 
@@ -79,9 +82,13 @@ class Ingested(list):
     """A handler's items, plus a note when it indexed with a fallback
     (e.g. a screenshot read by local OCR because the vision call failed)."""
 
-    def __init__(self, items=(), warning: str = ""):
+    def __init__(self, items=(), warning: str = "",
+                 after_index: Callable[[], None] | None = None):
         super().__init__(items)
         self.warning = warning
+        # Run once the items are stored (e.g. queue a slower enrichment pass,
+        # which must never be overtaken by this entry).
+        self.after_index = after_index
 
 
 @dataclass
@@ -144,13 +151,18 @@ def _ingest_chrome_export(path: Path) -> list[Item]:
     return parse_chrome_file(path.read_bytes())
 
 
-def _screenshot_ingester(consent: bool) -> Callable[[Path], list[Item]]:
+def _screenshot_ingester(consent: bool,
+                         enrich: Callable[[Path], None] | None = None) -> Callable[[Path], list[Item]]:
+    two_pass = consent is True and enrich is not None
+
     def ingest(path: Path) -> list[Item]:
         from ingestion.screenshots import process_screenshots
-        result = process_screenshots([path], consent=consent)
+        # Two passes: local OCR now, cloud vision later through `enrich`.
+        result = process_screenshots([path], consent=consent and not two_pass)
         if result.errors and not result.items:
             raise ValueError("; ".join(result.errors.values()))
-        return Ingested(result.items, "; ".join(result.warnings.values()))
+        after = (lambda: enrich(path)) if two_pass and result.items else None
+        return Ingested(result.items, "; ".join(result.warnings.values()), after_index=after)
     return ingest
 
 
@@ -167,12 +179,14 @@ def _module_available(name: str, attr: str) -> bool:
     return hasattr(module, attr)
 
 
-def default_handlers(screenshot_consent: bool = False) -> list[Handler]:
+def default_handlers(screenshot_consent: bool = False,
+                     enrich: Callable[[Path], None] | None = None) -> list[Handler]:
     """Handlers for every ingestion module present in this checkout.
 
     The screenshot module is built in its own pull request, so its handler is
     only added when the module is there. `screenshot_consent` is the user's
     opt-in to sending screenshots to the cloud vision model (spec, privacy).
+    `enrich` (e.g. `Enricher.submit`) moves that cloud call off the indexing path.
     """
     handlers: list[Handler] = []
     if _module_available("ingestion.chrome_import", "parse_chrome_file"):
@@ -186,7 +200,7 @@ def default_handlers(screenshot_consent: bool = False) -> list[Handler]:
     if _module_available("ingestion.screenshots", "process_screenshots"):
         suffixes = _screenshot_suffixes()
         handlers.append(Handler("screenshot", lambda p: p.suffix.lower() in suffixes,
-                                _screenshot_ingester(screenshot_consent)))
+                                _screenshot_ingester(screenshot_consent, enrich)))
     return handlers
 
 
@@ -203,13 +217,14 @@ class Watcher:
         settle_seconds: float = 2.0,
         max_file_mb: float = 50,
         screenshot_consent: bool = False,
+        enrich: Callable[[Path], None] | None = None,
     ) -> None:
         self.folders = [Path(f).expanduser().resolve() for f in folders]
         self.on_index = on_index
         self.on_remove = on_remove or (lambda ids: None)
         self.state_path = Path(state_path) if state_path else None
         self.exclude = tuple(DEFAULT_EXCLUDE) + tuple(exclude)
-        self.handlers = handlers if handlers is not None else default_handlers(screenshot_consent)
+        self.handlers = handlers if handlers is not None else default_handlers(screenshot_consent, enrich)
         # Files modified more recently than this are probably still being
         # written (a download, a save in progress); they are picked up next pass.
         self.settle_seconds = settle_seconds
@@ -332,6 +347,8 @@ class Watcher:
                 new_ids = [it.id for it in items]
                 if items:
                     self.on_index(items)
+                    if getattr(items, "after_index", None):
+                        items.after_index()
                 self.seen[key] = {"sig": sig, "ids": new_ids if handler.remove_on_delete else [],
                                   "handler": handler.name}
                 if previous and handler.remove_on_delete:
