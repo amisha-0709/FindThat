@@ -24,5 +24,10 @@ if errorlevel 1 (
   .venv\Scripts\python -m pip install -r requirements.txt || (pause & exit /b 1)
   move /y .venv\new.sha .venv\requirements.sha >nul
 )
+if "%~1"=="desktop" goto desktop
 .venv\Scripts\python -m streamlit run app.py
 pause
+exit /b
+:desktop
+rem pythonw has no console window; errors go to data\desktop.log.
+start "" .venv\Scripts\pythonw.exe -m desktop

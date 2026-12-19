@@ -9,6 +9,7 @@ bookmarks. Hackathon MVP: one pull request per feature, owners in README.md.
 - `storage/database.py` (SQLite, source of truth) and `storage/vector_store.py` (ChromaDB, NumPy fallback).
 - `search/`: `query_parser` (offline rules) → `retrieval.SearchEngine` (index, remove, search) → `ranking` (weights 0.55/0.25/0.15/0.05 from the spec).
 - `app.py` (Streamlit page, drawing only) and `app_support.py` (imports, demo data, open/preview; tested in `tests/test_app.py` with Streamlit's AppTest). Launchers: `run.bat`, `run.command`, `run.sh`.
+- `desktop/`: hotkey-summoned PySide6 app with push-to-talk voice (`python -m desktop`); `window.py` is the search bar, `commands.py` separates spoken actions from searches. Tested in `tests/test_desktop.py`.
 - `extension/`: Chrome MV3 extension that exports history and bookmarks as JSON.
 
 ## Conventions

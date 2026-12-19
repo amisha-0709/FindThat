@@ -1,0 +1,414 @@
+"""The search bar: type or speak, move with the arrows, Enter to open, Esc to hide.
+
+Titles and text come from web pages and files, so every label showing them is
+plain text: Qt would otherwise render markup found in them.
+"""
+
+from __future__ import annotations
+
+import webbrowser
+from concurrent.futures import Future, ThreadPoolExecutor
+from typing import Callable
+
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QApplication, QButtonGroup, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QPushButton, QScrollArea, QVBoxLayout, QWidget,
+)
+
+from app_support import is_web, meta_line, open_original, preview
+from desktop.commands import could_become_command, parse_command
+from desktop.voice import Recorder, Transcriber, VoiceError
+
+SOURCES = [("All", None), ("Screenshots", "screenshot"), ("History", "history"),
+           ("Files", "file"), ("Bookmarks", "bookmark")]
+
+STYLE = """
+#card { background: #FCFBFF; border: 1px solid #CFC8EC; border-radius: 14px; }
+QLabel { color: #1F1B2E; }
+QLineEdit { font-size: 20px; border: none; background: transparent; color: #1F1B2E; padding: 6px; }
+QPushButton { background: #F1EFF8; color: #3A3541; border: none; border-radius: 9px; padding: 6px 12px; }
+QPushButton:hover { background: #E6E1F6; }
+QPushButton:checked { background: #6E56CF; color: white; }
+QPushButton#mic[listening="true"] { background: #C93C37; color: white; }
+QListWidget { border: none; background: transparent; color: #1F1B2E; outline: 0; }
+QListWidget::item { padding: 8px; border-radius: 8px; }
+QListWidget::item:selected { background: #E9E2FF; color: #1F1B2E; }
+QScrollArea, #detail { border: none; background: transparent; }
+QLabel#muted { color: #6F6E77; font-size: 12px; }
+QLabel#title { font-size: 16px; font-weight: 700; }
+"""
+
+
+def _label(name: str = "") -> QLabel:
+    label = QLabel()
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setWordWrap(True)
+    if name:
+        label.setObjectName(name)
+    return label
+
+
+class SearchWindow(QWidget):
+    _finished = Signal(object, object)  # (callback, future), from worker threads
+
+    def __init__(self, recorder=None, transcriber=None, opener: Callable[[str], object] = webbrowser.open,
+                 runner: Callable | None = None) -> None:
+        super().__init__()
+        self.library = None  # set once the search model has loaded
+        self.recorder = recorder or Recorder()
+        self.transcriber = transcriber or Transcriber()
+        self.open_url = opener
+        self.on_settings: Callable[[], None] = lambda: None
+        self.hide_on_blur = True
+        self.results: list = []
+        self._source = None
+        self._last_query = ""
+        self._search_seq = 0
+        self._voice_seq = 0
+        self._transcribing = False
+        self._pool = None if runner else ThreadPoolExecutor(max_workers=2)
+        self.run = runner or self._run_in_background
+        self._finished.connect(lambda callback, future: callback(future))
+
+        self.setWindowTitle("FindThat")
+        self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+                            | Qt.WindowType.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setStyleSheet(STYLE)
+        self.resize(780, 520)
+        self._build()
+
+        self._typing = QTimer(self, singleShot=True, interval=150)
+        self._typing.timeout.connect(self.search_now)
+        self._listening = QTimer(self, interval=100)
+        self._listening.timeout.connect(self._check_listening)
+
+    # --- layout ----------------------------------------------------------
+    def _build(self) -> None:
+        card = QWidget(objectName="card")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(card)
+        layout = QVBoxLayout(card)
+
+        top = QHBoxLayout()
+        self.input = QLineEdit(placeholderText="What are you trying to remember?")
+        self.input.textEdited.connect(self._edited)
+        self.input.installEventFilter(self)
+        self.mic = QPushButton("🎤 Speak", objectName="mic", toolTip="Speak (Ctrl+M)")
+        self.mic.clicked.connect(self.toggle_voice)
+        settings = QPushButton("Settings", toolTip="Settings (Ctrl+,)")
+        settings.clicked.connect(lambda: self.on_settings())
+        for button in (self.mic, settings):
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        top.addWidget(self.input, 1)
+        top.addWidget(self.mic)
+        top.addWidget(settings)
+        layout.addLayout(top)
+
+        chips = QHBoxLayout()
+        self.chips = QButtonGroup(self)
+        for index, (name, source) in enumerate(SOURCES):
+            chip = QPushButton(name, checkable=True, checked=source is None)
+            chip.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            chip.clicked.connect(lambda _=False, s=source: self.set_source(s))
+            self.chips.addButton(chip, index)
+            chips.addWidget(chip)
+        chips.addStretch()
+        layout.addLayout(chips)
+
+        self.status = _label("muted")
+        layout.addWidget(self.status)
+
+        body = QHBoxLayout()
+        self.list = QListWidget()
+        self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.list.currentRowChanged.connect(self._show_detail)
+        self.list.itemDoubleClicked.connect(lambda _: self.open_result())
+        body.addWidget(self.list, 5)
+
+        detail = QWidget(objectName="detail")
+        side = QVBoxLayout(detail)
+        self.title, self.meta = _label("title"), _label("muted")
+        self.snippet, self.why = _label(), _label("muted")
+        for widget in (self.title, self.meta, self.snippet, self.why):
+            side.addWidget(widget)
+        side.addStretch()
+        self.scroll = QScrollArea(widgetResizable=True)
+        self.scroll.setWidget(detail)
+        self.scroll.viewport().setStyleSheet("background: transparent;")
+        right = QVBoxLayout()
+        right.addWidget(self.scroll)
+        buttons = QHBoxLayout()
+        self.open_button = QPushButton("Open")
+        self.open_button.clicked.connect(lambda: self.open_result())
+        self.remove_button = QPushButton("Remove", toolTip="Remove from the index (the original stays)")
+        self.remove_button.clicked.connect(self.remove_result)
+        for button in (self.open_button, self.remove_button):
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            buttons.addWidget(button)
+        buttons.addStretch()
+        right.addLayout(buttons)
+        body.addLayout(right, 4)
+        layout.addLayout(body, 1)
+
+        hint = _label("muted")
+        hint.setText("↑↓ choose · Enter open · Ctrl+M speak · Esc hide · "
+                     "say “open the second one” or “only screenshots”")
+        layout.addWidget(hint)
+
+        QShortcut(QKeySequence("Ctrl+M"), self, activated=self.toggle_voice)
+        QShortcut(QKeySequence("Ctrl+,"), self, activated=lambda: self.on_settings())
+        QShortcut(QKeySequence("Esc"), self, activated=self.escape)
+        self._show_detail(-1)
+
+    # --- background work -------------------------------------------------
+    def _run_in_background(self, work: Callable, done: Callable[[Future], None]) -> None:
+        self._pool.submit(work).add_done_callback(lambda f: self._finished.emit(done, f))
+
+    # --- showing and hiding ----------------------------------------------
+    def summon(self) -> None:
+        screen = QGuiApplication.screenAt(self.cursor().pos()) or QGuiApplication.primaryScreen()
+        area = screen.availableGeometry()
+        self.resize(min(780, area.width()), min(520, area.height()))
+        self.move(area.center().x() - self.width() // 2, area.top() + area.height() // 6)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.input.setFocus()
+        self.input.selectAll()  # typing replaces the last search
+
+    def toggle(self) -> None:
+        if self.isVisible() and self.isActiveWindow():
+            self.hide()
+        else:
+            self.summon()
+
+    def summon_and_listen(self) -> None:
+        if not self.isVisible() or not self.isActiveWindow():
+            self.summon()
+        self.toggle_voice()
+
+    def escape(self) -> None:
+        if self.recorder.recording or self._transcribing:
+            self.cancel_voice()
+            self.status.setText("Voice cancelled.")
+        else:
+            self.hide()
+
+    def hideEvent(self, event) -> None:
+        self.cancel_voice()  # the microphone never stays on behind a hidden window
+        super().hideEvent(event)
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange and not self.isActiveWindow():
+            QTimer.singleShot(100, self._hide_if_left)
+
+    def _hide_if_left(self) -> None:
+        busy = self.recorder.recording or self._transcribing
+        if self.hide_on_blur and not busy and QApplication.activeWindow() is None:
+            self.hide()
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.input and event.type() == QEvent.Type.KeyPress:
+            key = event.key()
+            if key in (Qt.Key.Key_Down, Qt.Key.Key_Up) and self.results:
+                step = 1 if key == Qt.Key.Key_Down else -1
+                self.list.setCurrentRow((self.list.currentRow() + step) % len(self.results))
+                return True
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self.submit()
+                return True
+        return super().eventFilter(obj, event)
+
+    # --- searching -------------------------------------------------------
+    def set_library(self, library) -> None:
+        self.library = library
+        total = sum(library.engine.counts().values())
+        self.status.setText(f"{total} items in your memory." if total else
+                            "Your memory is empty. Open Settings to add files or sample data.")
+        if self.input.text().strip():
+            self.search_now()
+
+    def _edited(self, text: str) -> None:
+        self._typing.stop()
+        if could_become_command(text):
+            if parse_command(text):
+                self.status.setText("Press Enter to do this.")
+            return
+        self._typing.start()
+
+    def submit(self) -> None:
+        command = parse_command(self.input.text())
+        if command:
+            self.execute(command)
+        elif self._typing.isActive() or could_become_command(self.input.text()):
+            self.search_now()  # Enter before the results caught up
+        else:
+            self.open_result()
+
+    def set_source(self, source: str | None) -> None:
+        self._source = source
+        self.chips.button([s for _, s in SOURCES].index(source)).setChecked(True)
+        if parse_command(self.input.text()) is None:
+            self.search_now()
+
+    def search_now(self) -> None:
+        self._typing.stop()
+        self._search_seq += 1
+        text = self.input.text().strip()
+        if not text:
+            self._show_results([])
+            self.status.setText("")
+            return
+        self._last_query = text
+        if self.library is None:
+            self.status.setText("Still loading the search model…")
+            return
+        seq, engine, source = self._search_seq, self.library.engine, self._source
+
+        def done(future: Future) -> None:
+            if seq != self._search_seq:
+                return  # a newer search has started
+            if future.exception():
+                self.status.setText(f"Search failed: {future.exception()}")
+                return
+            response = future.result()
+            self._show_results(response.results)
+            n = len(response.results)
+            note = f"{n} match{'es' if n != 1 else ''} · {response.elapsed_ms:.0f} ms"
+            if "date" in response.relaxed_filters:
+                note += " · nothing from that time, showing the closest dates"
+            self.status.setText(note if n else "Nothing matches yet. Try other words you remember.")
+
+        self.run(lambda: engine.search(text, source_filter=source), done)
+
+    def _show_results(self, results: list) -> None:
+        self.results = results
+        self.list.clear()
+        for hit in results:
+            title = " ".join(hit.item.title.split())
+            entry = QListWidgetItem(f"{title}\n{meta_line(hit.item)}")
+            self.list.addItem(entry)
+        self.list.setCurrentRow(0 if results else -1)
+        self._show_detail(self.list.currentRow())
+
+    def _show_detail(self, row: int) -> None:
+        hit = self.results[row] if 0 <= row < len(self.results) else None
+        self.title.setText(hit.item.title if hit else "")
+        self.meta.setText(f"{hit.strength} · {meta_line(hit.item)}" if hit else "")
+        self.snippet.setText(preview(hit.item, limit=600) if hit else "")
+        self.why.setText("Why: " + " · ".join(hit.reasons) if hit else "")
+        self.open_button.setVisible(hit is not None)
+        self.remove_button.setVisible(hit is not None)
+
+    # --- acting on results ------------------------------------------------
+    def open_result(self, index: int | None = None) -> None:
+        row = self.list.currentRow() if index is None else index
+        if index == -1:
+            row = len(self.results) - 1
+        if not 0 <= row < len(self.results):
+            self.status.setText("There is no such result to open.")
+            return
+        ref = self.results[row].item.original_reference
+        # Only web addresses and existing files are opened, never other schemes.
+        opened = bool(self.open_url(ref)) if is_web(ref) else open_original(ref)
+        if opened:
+            self.hide()
+        else:
+            self.status.setText("Couldn't open it: the original may no longer be there.")
+
+    def remove_result(self) -> None:
+        row = self.list.currentRow()
+        if self.library and 0 <= row < len(self.results):
+            self.library.engine.remove_with_related(self.results[row].item.id)
+            self.search_now()
+
+    def execute(self, command) -> None:
+        if parse_command(self.input.text()):  # typed: put the search back in the box
+            self.input.setText(self._last_query)
+        if command.action == "open":
+            self.open_result(command.value)
+        elif command.action == "filter":
+            self.set_source(command.value)
+        elif command.action == "hide":
+            self.hide()
+        elif command.action == "settings":
+            self.on_settings()
+        elif command.action == "clear":
+            self.input.clear()
+            self._last_query = ""
+            self.search_now()
+
+    # --- voice -----------------------------------------------------------
+    def toggle_voice(self) -> None:
+        if self._transcribing:
+            return
+        if self.recorder.recording:
+            self._finish_listening()
+            return
+        try:
+            self.recorder.start()
+        except VoiceError as exc:
+            self.status.setText(str(exc))
+            return
+        self._set_mic(True)
+        self.status.setText("Listening… speak, then pause. Esc cancels.")
+        self._listening.start()
+
+    def _check_listening(self) -> None:
+        if self.recorder.finished.is_set():
+            self._finish_listening()
+
+    def _set_mic(self, listening: bool) -> None:
+        self.mic.setText("■ Stop" if listening else "🎤 Speak")
+        self.mic.setProperty("listening", listening)
+        self.mic.style().polish(self.mic)
+
+    def cancel_voice(self) -> None:
+        self._listening.stop()
+        self._voice_seq += 1
+        self._transcribing = False
+        if self.recorder.recording:
+            self.recorder.stop()
+        self._set_mic(False)
+
+    def _finish_listening(self) -> None:
+        self._listening.stop()
+        audio = self.recorder.stop()
+        self._set_mic(False)
+        self._transcribing = True
+        self._voice_seq += 1
+        seq = self._voice_seq
+        self.status.setText("Transcribing…" if self.transcriber.loaded else
+                            "Loading the speech model (the first time downloads it)…")
+
+        def done(future: Future) -> None:
+            if seq != self._voice_seq:
+                return  # cancelled
+            self._transcribing = False
+            if future.exception():
+                self.status.setText(str(future.exception()))
+            else:
+                self.heard(future.result())
+
+        self.run(lambda: self.transcriber.transcribe(audio), done)
+
+    def heard(self, text: str) -> None:
+        """Act on what was said: a command, or a new search."""
+        if not text:
+            self.status.setText("Didn't catch that. Press Ctrl+M and try again.")
+            return
+        command = parse_command(text)
+        if command:
+            self.status.setText(f"Heard: {text}")
+            self.execute(command)
+        else:
+            self.input.setText(text.rstrip("."))
+            self.search_now()
