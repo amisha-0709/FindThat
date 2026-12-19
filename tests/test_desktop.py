@@ -299,6 +299,41 @@ def test_search_runs_off_the_interface_thread(qapp, library):
     assert win.results
 
 
+def test_detail_shows_a_clickable_link_and_related_items(window, monkeypatch):
+    import desktop.window as dw
+    files = []
+    monkeypatch.setattr(dw, "open_original", lambda ref: files.append(ref) or True)
+    window.heard("hackathon")
+    hit = window.results[0]
+    web = next(h for h in window.results if h.item.original_reference.startswith("http"))
+    window.list.setCurrentRow(window.results.index(web))
+    assert window.link.textFormat() == Qt.TextFormat.RichText
+    assert "href='open'" in window.link.text()  # the link carries no page-supplied URL
+    window.link.linkActivated.emit("open")
+    assert window.opened == [web.item.original_reference]
+    window.summon()
+    window.list.setCurrentRow(window.results.index(hit))
+    if window._related:
+        window.related.linkActivated.emit("rel:0")
+        assert len(window.opened) + len(files) == 2
+    before = len(window.opened) + len(files)
+    window.related.linkActivated.emit("rel:99")  # stale or odd links do nothing
+    window.link.linkActivated.emit("javascript:alert(1)")
+    assert len(window.opened) + len(files) == before
+
+
+def test_link_text_from_pages_is_escaped(window, library):
+    library.engine.index([Item(id="evil2", source_type="history", title="<b>zebra</b>",
+                               content="zebra", original_reference="https://x.example/<script>")])
+    window.heard("zebra")
+    assert "<script>" not in window.link.text() and "&lt;script&gt;" in window.link.text()
+
+
+def test_nothing_matching_says_so_and_offers_the_closest(window):
+    window.heard("xylophone repair manual")
+    assert window.status.text().startswith("Nothing matches")
+
+
 @pytest.mark.parametrize("ext", ["png", "jpg", "webp"])
 def test_screenshot_results_show_the_picture(window, library, tmp_path, ext):
     path = tmp_path / f"shot.{ext}"

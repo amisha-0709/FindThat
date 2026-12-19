@@ -82,6 +82,35 @@ class ParsedQuery:
 
 
 # --- dates -----------------------------------------------------------------
+WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august",
+          "september", "october", "november", "december"]
+_MONTH_ALIASES = {m[:3]: m for m in MONTHS} | {"sept": "september"} | {m: m for m in MONTHS}
+_MONTH_RE = "|".join(sorted(_MONTH_ALIASES, key=len, reverse=True))
+_ORD = r"(\d{1,2})(?:st|nd|rd|th)?"
+
+
+def _month_number(name: str) -> int:
+    return MONTHS.index(_MONTH_ALIASES[name.lower()]) + 1
+
+
+def _last_date_of(day: int, month: int | None, today: datetime) -> datetime | None:
+    """The most recent past date with that day (and month), today included."""
+    for back in range(0, 25):
+        year, mon = today.year, today.month - back
+        while mon < 1:
+            mon += 12
+            year -= 1
+        if month and mon != month:
+            continue
+        try:
+            d = today.replace(year=year, month=mon, day=day)
+        except ValueError:  # 31 February
+            continue
+        if d <= today:
+            return d
+    return None
+
 def _day_start(d: datetime) -> datetime:
     return d.replace(hour=0, minute=0, second=0, microsecond=0)
 
@@ -113,6 +142,29 @@ def resolve_date_label(label: str | None, now: datetime) -> tuple[datetime | Non
     if m:
         day = today - timedelta(days=int(m.group(1)))
         return day, day + timedelta(days=1)
+    m = re.fullmatch(r"(on|last)_(" + "|".join(WEEKDAYS) + ")", label)
+    if m:  # "on tuesday": the latest one, today included; "last tuesday": before today
+        back = (today.weekday() - WEEKDAYS.index(m.group(2))) % 7
+        if m.group(1) == "last" and back == 0:
+            back = 7
+        day = today - timedelta(days=back)
+        return day, day + timedelta(days=1)
+    m = re.fullmatch(r"in_([a-z]+)(?:_(\d{4}))?", label)
+    if m and m.group(1) in _MONTH_ALIASES:  # "in march": the latest March, or that year's
+        month = _month_number(m.group(1))
+        year = int(m.group(2)) if m.group(2) else (today.year if month <= today.month
+                                                    else today.year - 1)
+        start = datetime(year, month, 1)
+        end = datetime(year + month // 12, month % 12 + 1, 1)
+        return start, min(end, now)
+    m = re.fullmatch(r"on_([a-z]+)_(\d{1,2})", label)
+    if m and m.group(1) in _MONTH_ALIASES:  # "march 14", "14th of march"
+        day = _last_date_of(int(m.group(2)), _month_number(m.group(1)), today)
+        return (day, day + timedelta(days=1)) if day else (None, None)
+    m = re.fullmatch(r"on_the_(\d{1,2})", label)
+    if m:  # "on the 14th": the latest 14th
+        day = _last_date_of(int(m.group(1)), None, today)
+        return (day, day + timedelta(days=1)) if day else (None, None)
     m = re.fullmatch(r"(\d+)_weeks_ago", label)
     if m:
         start = today - timedelta(weeks=int(m.group(1)))
@@ -149,6 +201,24 @@ def _extract_date(text: str) -> tuple[str | None, str]:
         m = pattern.search(lowered)
         if m:
             return label, lowered.replace(m.group(0), " ")
+    days = "|".join(WEEKDAYS)
+    m = re.search(rf"\b(?:(last)|on|from|since|this past)\s+({days})\b", lowered)
+    if m:
+        return f"{'last' if m.group(1) else 'on'}_{m.group(2)}", lowered.replace(m.group(0), " ")
+    m = re.search(rf"\b(?:on\s+)?({_MONTH_RE})\s+{_ORD}\b", lowered) or \
+        re.search(rf"\b(?:on\s+)?(?:the\s+)?{_ORD}\s+(?:of\s+)?({_MONTH_RE})\b", lowered)
+    if m:
+        month, day = (m.group(1), m.group(2)) if not m.group(1).isdigit() else (m.group(2), m.group(1))
+        return f"on_{_MONTH_ALIASES[month]}_{int(day)}", lowered.replace(m.group(0), " ")
+    # A month name needs "in", "during"... before it: "may" and "march" are also words.
+    m = re.search(rf"\b(?:in|during|from|back in|since|last)\s+({_MONTH_RE})\b(?:\s+(\d{{4}}))?",
+                  lowered)
+    if m:
+        year = f"_{m.group(2)}" if m.group(2) else ""
+        return f"in_{_MONTH_ALIASES[m.group(1)]}{year}", lowered.replace(m.group(0), " ")
+    m = re.search(rf"\bon\s+the\s+{_ORD}\b", lowered)
+    if m:
+        return f"on_the_{int(m.group(1))}", lowered.replace(m.group(0), " ")
     return None, lowered
 
 

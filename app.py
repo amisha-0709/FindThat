@@ -246,7 +246,11 @@ def draw_result(hit, keywords) -> None:
         if image:
             pic, body = st.columns([1, 2.4])
             pic.image(image, use_container_width=True)
-        body.markdown(f"<p style='margin:0'><b>{esc(item.title)}</b>"
+        title = f"<b>{esc(item.title)}</b>"
+        if is_web(item.original_reference):  # pages open in one click, like the desktop app
+            title = (f"<a href='{esc(item.original_reference, quote=True)}' target='_blank' "
+                     f"rel='noopener'>{title}</a>")
+        body.markdown(f"<p style='margin:0'>{title}"
                       f"<span class='ft-badge {badge}'>{hit.strength}</span></p>"
                       f"<p class='ft-meta' style='margin-top:.1rem'>{esc(meta_line(item))}</p>",
                       unsafe_allow_html=True)
@@ -283,11 +287,16 @@ if query.strip():
         note = f"{n} potential match{'es' if n != 1 else ''} · {response.elapsed_ms:.0f} ms"
         if "date" in response.relaxed_filters:
             note += " · nothing from that time, showing the closest dates"
-        st.caption(note)
         if not n:
-            st.write("Nothing matches yet. Try other words you remember, or another source.")
+            note = "Nothing matches well." if response.hidden else "Nothing matches yet."
+            note += " Try other words you remember, or another source."
+        st.caption(note)
         for hit in response.results:
             draw_result(hit, response.query.keywords)
+        if not n and response.hidden:
+            with st.expander("The closest anyway"):
+                for hit in response.hidden:
+                    draw_result(hit, response.query.keywords)
 
 st.divider()
 cols = st.columns(4)

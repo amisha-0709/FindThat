@@ -7,11 +7,11 @@ python-dotenv>=1.0
 
 # Desktop app: window, hotkeys and on-device voice
 PySide6-Essentials>=6.7
-# The record-shelf window (desktop/web/) is drawn by Qt's web view. Wheels exist for
+# The record-room window (desktop/web/) is drawn by Qt's web view. Wheels exist for
 # Windows, macOS 14+ and Linux x86_64 with glibc 2.34+; elsewhere the app falls back
 # to the plain search bar.
 PySide6-WebEngine>=6.12; sys_platform == "win32" or (sys_platform == "darwin" and platform_release >= "23") or (sys_platform == "linux" and platform_machine == "x86_64")
-faster-whisper>=1.0          # downloads its speech model on first use
+faster-whisper>=1.1          # speech to text; downloads its model on first use
 sounddevice>=0.5             # microphone; Linux also needs libportaudio2
 pynput>=1.7; sys_platform != "win32"   # hotkeys on macOS and Linux
 
@@ -23,7 +23,6 @@ model2vec>=0.4               # default embedder: fast, small, no torch
 #   chromadb>=1.0                SearchEngine(..., prefer_chroma=True)
 
 # Voice search (speech to text on this computer)
-faster-whisper>=1.1
 av>=11,<16                   # faster-whisper 1.2 breaks with av 16+
 
 # Ingestion
@@ -32,6 +31,7 @@ python-docx>=1.1             # DOCX text extraction
 pillow>=10.0                 # screenshots
 rapidocr>=3.0                # local OCR for screenshots
 onnxruntime>=1.18            # runs the OCR models
+fastembed>=0.5               # local CLIP (pictures) and reranker, on onnxruntime; ~430 MB of models on first use
 
 # Screenshot understanding / query interpretation (optional cloud AI)
 google-genai>=1.0

@@ -42,9 +42,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from search import embeddings  # noqa: E402
+from search.rerank import load_reranker  # noqa: E402
 from search.retrieval import SearchEngine  # noqa: E402
 from storage.models import Item  # noqa: E402
-from scripts.bench_cases import NEEDLES, NOW, QUERIES, ago  # noqa: E402
+from scripts.bench_cases import (  # noqa: E402
+    NEEDLES, NO_ANSWER, NOW, PHOTO_QUERIES, PHOTOS, QUERIES, ago,
+)
 
 EMBEDDERS = {
     "model2vec": "from search.embeddings import Model2VecEmbedder as E",
@@ -104,7 +107,7 @@ def pct(values: list[float], p: float) -> float:
 def open_engine(name: str) -> SearchEngine:
     os.environ["FINDTHAT_EMBEDDER"] = ENV[name]
     embeddings.get_embedder.cache_clear()
-    engine = SearchEngine(None)
+    engine = SearchEngine(None, background_backfill=False)
     expected = {"hash": "hashing-fallback"}.get(name)
     if expected and engine.embedder.name != expected:
         raise RuntimeError(f"got {engine.embedder.name}")
@@ -113,13 +116,92 @@ def open_engine(name: str) -> SearchEngine:
     return engine
 
 
-def run(sizes: list[int], embedders: list[str], repeats: int) -> str:
+def photo_items(folder: Path | None) -> list[Item]:
+    if not folder:
+        return []
+    out = []
+    for name, (item_id, days) in PHOTOS.items():
+        path = folder / name
+        if path.is_file():  # what the screenshot reader makes of a photo without text
+            out.append(Item(id=item_id, source_type="screenshot", title=path.stem.upper(),
+                            original_reference=str(path), timestamp=ago(days)))
+    return out
+
+
+def build(name: str, size: int, photos: list[Item]) -> tuple[SearchEngine, float]:
+    engine = open_engine(name)
+    items = NEEDLES + photos + filler(max(0, size - len(NEEDLES) - len(photos)))
+    t = time.perf_counter()
+    engine.index(items)
+    return engine, len(items) / (time.perf_counter() - t)
+
+
+def evaluate(engine: SearchEngine, queries, repeats: int) -> dict:
+    times, hit5, rr, p5, stage_ms = [], [], [], [], {}
+    by_kind: dict[str, list[bool]] = {k: [] for k in KINDS + ["photo"]}
+    for query, wanted, kind in queries:
+        engine.search(query, limit=10, now=NOW)  # warm-up
+        for _ in range(repeats):
+            engine._query_cache.clear()
+            engine._image_query_cache.clear()
+            r = engine.search(query, limit=10, now=NOW)
+            times.append(r.elapsed_ms)
+            for stage, ms in r.timings.items():
+                stage_ms.setdefault(stage, []).append(ms)
+        ranked = [x.item.id for x in r.results]
+        first = next((n for n, i in enumerate(ranked, 1) if i in wanted), None)
+        hit5.append(bool(first and first <= 5))
+        rr.append(1 / first if first else 0.0)
+        p5.append(len(wanted & set(ranked[:5])) / min(5, len(wanted)))
+        by_kind[kind].append(hit5[-1])
+    empty = shown = 0
+    for query in NO_ANSWER:
+        r = engine.search(query, limit=10, now=NOW)
+        empty += not r.results
+        shown += len(r.results)
+    return {"p50": pct(times, 50), "p95": pct(times, 95), "hit5": sum(hit5), "n": len(queries),
+            "mrr": statistics.mean(rr), "p5": statistics.mean(p5),
+            "kinds": {k: v for k, v in by_kind.items() if v}, "empty": empty,
+            "junk": shown / len(NO_ANSWER),
+            "stages": {k: statistics.mean(v) for k, v in stage_ms.items()}}
+
+
+# Each row adds one stage to the one above; the last is what the app runs.
+ABLATION = [
+    ("Vector only", {"keyword": False, "entities": False, "image": False, "rerank": False, "gate": False}),
+    ("+ keywords (FTS5 / BM25)", {"keyword": True}),
+    ("+ entity links", {"entities": True}),
+    ("+ image model (CLIP)", {"image": True}),
+    ("+ cross-encoder rerank", {"rerank": True}),
+    ("+ relevance gate", {"gate": True}),
+    ("Full pipeline as shipped (rerank off)", {"rerank": False}),
+]
+
+
+def run(sizes: list[int], embedders: list[str], repeats: int, photos_dir: Path | None,
+        ablation_size: int) -> str:
+    photos = photo_items(photos_dir)
+    queries = QUERIES + (PHOTO_QUERIES if photos else [])
+    kinds = [k for k in KINDS + ["photo"] if any(q[2] == k for q in queries)]
     lines = [f"# Search benchmark\n\nRun {datetime.now():%Y-%m-%d %H:%M} on `{sys.platform}`, "
-             f"Python {sys.version.split()[0]}. {len(QUERIES)} labelled queries "
-             f"({', '.join(f'{sum(k == q[2] for q in QUERIES)} {k}' for k in KINDS)}), "
-             f"{len(NEEDLES)} needle items hidden in generated filler. Times in milliseconds, "
-             f"for `SearchEngine.search`; each query is timed {repeats}x after a warm-up run, "
-             "with the query embedding included.\n"]
+             f"Python {sys.version.split()[0]}. {len(queries)} labelled queries "
+             f"({', '.join(f'{sum(k == q[2] for q in queries)} {k}' for k in kinds)}) and "
+             f"{len(NO_ANSWER)} queries with no right answer, over {len(NEEDLES) + len(photos)} "
+             "needle items hidden in generated filler. Times in milliseconds for "
+             f"`SearchEngine.search`, each query timed {repeats}x after a warm-up, with the query "
+             "embedding included. \"Empty\" counts no-answer queries that correctly showed "
+             "nothing; \"Junk\" is the average number of results they showed.\n"]
+    header = ("| {first} | P50 | P95 | Hit@5 | MRR | P@5 | " + " | ".join(kinds)
+              + " | Empty | Junk |")
+    rule = "|---" + "|---:" * (7 + len(kinds)) + "|"
+
+    def row(label: str, m: dict) -> str:
+        per_kind = " | ".join(f"{sum(m['kinds'].get(k, []))}/{len(m['kinds'].get(k, []))}"
+                              for k in kinds)
+        return (f"| {label} | {m['p50']:.1f} | {m['p95']:.1f} | {m['hit5']}/{m['n']} "
+                f"| {m['mrr']:.2f} | {m['p5']:.2f} | {per_kind} | {m['empty']}/{len(NO_ANSWER)} "
+                f"| {m['junk']:.1f} |")
+
     for name in embedders:
         try:
             engine = open_engine(name)
@@ -127,37 +209,32 @@ def run(sizes: list[int], embedders: list[str], repeats: int) -> str:
             lines.append(f"\n## {name}\n\nSkipped: {exc}\n")
             continue
         start = cold_start(name)
-        lines.append(f"\n## {name} (`{engine.embedder.name}`)\n")
-        lines.append(f"Cold start (import + load + first encode, new process): **{start:.2f} s**\n"
-                     if start is not None else "Cold start: not measured\n")
-        lines.append("| Items | Index items/s | P50 | P95 | Hit@5 | MRR | P@5 | "
-                     + " | ".join(KINDS) + " |")
-        lines.append("|---:" * (7 + len(KINDS)) + "|")
+        lines.append(f"\n## {name} (`{engine.embedder.name}`), full pipeline\n")
+        lines.append(f"Cold start (import + load + first encode, new process): **{start:.2f} s**. "
+                     f"Image model: {'on' if engine.images else 'off'}; reranker: "
+                     f"{'on' if engine.reranker else 'off'}.\n" if start is not None else "")
+        lines.append(header.format(first="Items · index/s"))
+        lines.append(rule)
         for size in sizes:
-            engine = open_engine(name)
-            items = NEEDLES + filler(max(0, size - len(NEEDLES)))
-            t = time.perf_counter()
-            engine.index(items)
-            rate = len(items) / (time.perf_counter() - t)
-            times, hit5, rr, p5 = [], [], [], []
-            by_kind: dict[str, list[bool]] = {k: [] for k in KINDS}
-            for query, wanted, kind in QUERIES:
-                engine.search(query, limit=10, now=NOW)  # warm-up
-                for _ in range(repeats):
-                    engine._query_cache.clear()
-                    r = engine.search(query, limit=10, now=NOW)
-                    times.append(r.elapsed_ms)
-                ranked = [x.item.id for x in r.results]
-                first = next((n for n, i in enumerate(ranked, 1) if i in wanted), None)
-                hit5.append(bool(first and first <= 5))
-                rr.append(1 / first if first else 0.0)
-                p5.append(len(wanted & set(ranked[:5])) / min(5, len(wanted)))
-                by_kind[kind].append(hit5[-1])
-            kinds = " | ".join(f"{sum(v)}/{len(v)}" for v in by_kind.values())
-            lines.append(f"| {size:,} | {rate:,.0f} | {pct(times, 50):.2f} | {pct(times, 95):.2f} "
-                         f"| {sum(hit5)}/{len(QUERIES)} | {statistics.mean(rr):.2f} "
-                         f"| {statistics.mean(p5):.2f} | {kinds} |")
+            engine, rate = build(name, size, photos)
+            lines.append(row(f"{size:,} · {rate:,.0f}", evaluate(engine, queries, repeats)))
             engine.db.conn.close()
+
+    if ablation_size and embedders:
+        name = embedders[0]
+        engine, _ = build(name, ablation_size, photos)
+        engine.reranker = load_reranker()  # off in the app; measured here to show why
+        lines.append(f"\n## What each stage adds ({name}, {ablation_size:,} items)\n")
+        lines.append(header.format(first="Stages"))
+        lines.append(rule)
+        full = None
+        for label, change in ABLATION:
+            engine.stages.update(change)
+            full = evaluate(engine, queries, 1)
+            lines.append(row(label, full))
+        lines.append("\nTime per stage, full pipeline (mean ms): "
+                     + ", ".join(f"{k} {v:.1f}" for k, v in full["stages"].items()) + "\n")
+        engine.db.conn.close()
     return "\n".join(lines) + "\n"
 
 
@@ -167,8 +244,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--embedders", nargs="+", default=list(EMBEDDERS), choices=list(EMBEDDERS))
     ap.add_argument("--repeats", type=int, default=3)
     ap.add_argument("--out", type=Path, help="also write the report to this Markdown file")
+    ap.add_argument("--photos", type=Path, help="folder with the photos listed in bench_cases.PHOTOS")
+    ap.add_argument("--ablation-size", type=int, default=10000,
+                    help="corpus size for the per-stage table (0 skips it)")
     args = ap.parse_args(argv)
-    report = run(args.sizes, args.embedders, args.repeats)
+    report = run(args.sizes, args.embedders, args.repeats, args.photos, args.ablation_size)
     print(report)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
