@@ -1,3 +1,6 @@
+import os
+from datetime import datetime
+
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
@@ -121,3 +124,57 @@ def test_real_local_ocr(tmp_path):
     assert not result.warnings
     content = result.items[0].content.lower()
     assert "internship" in content and "python" in content
+
+
+@pytest.mark.parametrize("consent", [False, None, "false", "yes", 1])
+def test_only_true_counts_as_consent(tmp_path, consent):
+    result = process_screenshots(
+        [make_image(tmp_path / "a.png")], consent=consent, vision=never_called, ocr=fake_ocr
+    )
+    assert result.items[0].content == "local text"
+    assert not result.warnings
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ("Screenshot 2026-12-18 103000", "2026-12-18T10:30:00"),
+        ("Screenshot_20261218-223015_Chrome", "2026-12-18T22:30:15"),
+        ("Screenshot 2026-12-18 at 10.30.00\u202fPM", "2026-12-18T22:30:00"),
+        ("Screenshot (2026-12-18)", "2026-12-18T00:00:00"),
+    ],
+)
+def test_timestamp_from_file_name(tmp_path, name, expected):
+    path = make_image(tmp_path / f"{name}.png")
+    assert process_screenshots([path], ocr=fake_ocr).items[0].timestamp == expected
+
+
+@pytest.mark.parametrize("name", ["photo", "order 123202612180000", "scan 2026-13-40"])
+def test_timestamp_falls_back_to_modified_time(tmp_path, name):
+    path = make_image(tmp_path / f"{name}.png")
+    when = datetime(2025, 3, 4, 5, 6, 7)
+    os.utime(path, (when.timestamp(), when.timestamp()))
+    assert process_screenshots([path], ocr=fake_ocr).items[0].timestamp == when.isoformat()
+
+
+def test_exif_capture_time_beats_file_name(tmp_path):
+    exif = Image.Exif()
+    exif.get_ifd(0x8769)[36867] = "2024:05:06 07:08:09"
+    path = tmp_path / "IMG_20260101_000000.jpg"
+    Image.new("RGB", (20, 20)).save(path, exif=exif)
+    assert process_screenshots([path], ocr=fake_ocr).items[0].timestamp == "2024-05-06T07:08:09"
+
+
+def test_local_ocr_reads_tall_screenshot_once_per_line(tmp_path):
+    image = Image.new("RGB", (1080, 5400), "white")
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(32)
+    # Includes lines sitting on and beside the slice boundaries at 1800 and 3600.
+    positions = [100, 900, 1720, 1782, 1850, 2700, 3582, 4500, 5300]
+    for number, y in enumerate(positions, start=11):
+        draw.text((40, y), f"Meeting agenda entry {number}", fill="black", font=font)
+    path = tmp_path / "tall.png"
+    image.save(path)
+    lines = process_screenshots([path]).items[0].content.splitlines()
+    assert [line.split()[-1] for line in lines] == [str(n) for n in range(11, 20)]
+    assert all("Meeting" in line for line in lines)

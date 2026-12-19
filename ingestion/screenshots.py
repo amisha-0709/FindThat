@@ -11,10 +11,12 @@ import hashlib
 import io
 import json
 import os
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from PIL import Image, ImageOps
 
@@ -59,7 +61,7 @@ def process_screenshots(
     """
     result = ScreenshotResult()
     seen = set(known_ids)
-    if not consent:
+    if consent is not True:  # "false" or 1 must not count as consent
         vision = None
     elif vision is None and os.environ.get("GEMINI_API_KEY"):
         vision = gemini_analyzer(os.environ["GEMINI_API_KEY"])
@@ -94,6 +96,8 @@ def _process_one(
     ocr: OcrEngine,
 ) -> tuple[Item, str]:
     with Image.open(io.BytesIO(data)) as raw:
+        exif = raw.getexif()
+        taken, saved = str(exif.get_ifd(0x8769).get(36867, "")), str(exif.get(306, ""))
         image = ImageOps.exif_transpose(raw).convert("RGB")
 
     info: dict = {}
@@ -136,10 +140,49 @@ def _process_one(
             dict.fromkeys(dominant_colours(image) + _strings(info, "visual_traits"))
         ),
         # Dates visible inside the picture are content, not the capture time.
-        timestamp=datetime.fromtimestamp(path.stat().st_mtime).isoformat(timespec="seconds"),
+        timestamp=_capture_time(path, taken, saved),
         original_reference=str(path),
     )
     return item, "; ".join(warnings)
+
+
+# 2026-12-18 103000, 20261218-103000, 2026-12-18 at 10.30.00 PM
+_FILENAME_DATE = re.compile(
+    r"(?<!\d)(20\d\d)([-_.]?)(\d\d)\2(\d\d)"
+    r"(?:(?:\s+at\s+|[-_ T.])(\d{1,2})([.:h-]?)(\d\d)(?:[.:m-]?(\d\d))?(?:\s*([AaPp])[Mm])?)?(?!\d)"
+)
+
+
+def _date_from_name(name: str) -> datetime | None:
+    match = _FILENAME_DATE.search(name)
+    if not match:
+        return None
+    year, _, month, day, hour, _, minute, second, meridiem = match.groups()
+    hour = int(hour or 0)
+    if meridiem:
+        hour = hour % 12 + (12 if meridiem.lower() == "p" else 0)
+    try:
+        return datetime(int(year), int(month), int(day), hour, int(minute or 0), int(second or 0))
+    except ValueError:
+        return None
+
+
+def _date_from_exif(value: str) -> datetime | None:
+    try:
+        return datetime.strptime(value.strip("\x00 "), "%Y:%m:%d %H:%M:%S")
+    except ValueError:
+        return None
+
+
+def _capture_time(path: Path, taken: str, saved: str) -> str:
+    """EXIF capture date, else a date in the file name, else EXIF or file modified time."""
+    when = (
+        _date_from_exif(taken)
+        or _date_from_name(path.stem)
+        or _date_from_exif(saved)
+        or datetime.fromtimestamp(path.stat().st_mtime)
+    )
+    return when.isoformat(timespec="seconds")
 
 
 def _text(info: dict, key: str) -> str:
@@ -183,19 +226,42 @@ def _colour_name(hue: float, saturation: float, value: float) -> str:
 
 _ocr_engine = None
 
+# The engine shrinks large images to fit, which garbles text on full-page captures,
+# so tall ones are read in slices. Slices overlap so no line is cut in half.
+_SLICE_HEIGHT = 1800
+_SLICE_OVERLAP = 100
+
 
 def local_ocr(image: Image.Image) -> str:
     """Offline text recognition with RapidOCR."""
     global _ocr_engine
-    import numpy as np
 
     if _ocr_engine is None:
         from rapidocr import RapidOCR
 
         _ocr_engine = RapidOCR()
+    width, height = image.size
+    if height <= 2500 or height <= 2 * width:
+        return "\n".join(_read(image).txts or ())
+    lines: list[str] = []
+    for start in range(0, height, _SLICE_HEIGHT):
+        top = max(0, start - _SLICE_OVERLAP)
+        bottom = min(height, start + _SLICE_HEIGHT + _SLICE_OVERLAP)
+        output = _read(image.crop((0, top, width, bottom)))
+        if output.txts is None:
+            continue
+        for box, text in zip(output.boxes, output.txts):
+            # A line in an overlap belongs to the slice that holds its centre.
+            if start <= top + box[:, 1].mean() < start + _SLICE_HEIGHT:
+                lines.append(text)
+    return "\n".join(lines)
+
+
+def _read(image: Image.Image) -> Any:
+    import numpy as np
+
     # RapidOCR expects arrays in BGR order.
-    output = _ocr_engine(np.asarray(image)[:, :, ::-1])
-    return "\n".join(output.txts or ())
+    return _ocr_engine(np.asarray(image)[:, :, ::-1])
 
 
 def gemini_analyzer(api_key: str, model: str | None = None) -> VisionAnalyzer:
