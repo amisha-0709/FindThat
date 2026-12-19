@@ -7,6 +7,7 @@ from pathlib import Path
 
 from app_support import DATA_DIR
 from ingestion.watcher import Watcher, suggested_folders
+from search.enrich import Enricher
 from search.retrieval import SearchEngine
 
 
@@ -16,6 +17,7 @@ class Library:
         self.state_path = Path(data_dir) / "watch_state.json"
         self._stop = None
         self._thread = None
+        self._enricher: Enricher | None = None
         self.last_change = ""
 
     @property
@@ -44,8 +46,15 @@ class Library:
         if not good:
             return False
         self._halt()
+        consent = self.consent
+        if consent and self._enricher is None:
+            # Screenshots are searchable from local OCR at once; Gemini's
+            # description is added in the background.
+            self._enricher = Enricher(self.engine)
+            self._enricher.start()
         watcher = Watcher(good, on_index=self.engine.index, on_remove=self.engine.remove,
-                          state_path=self.state_path, screenshot_consent=self.consent)
+                          state_path=self.state_path, screenshot_consent=consent,
+                          enrich=self._enricher.submit if consent else None)
 
         def remember(report):
             if report.changed:
@@ -78,3 +87,5 @@ class Library:
 
     def close(self) -> None:
         self._halt()  # "watching" stays on, so it resumes at the next start
+        if self._enricher:
+            self._enricher.stop()
