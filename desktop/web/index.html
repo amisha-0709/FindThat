@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FindThat</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="frame" id="win" data-view="shelf" data-state="loading" data-voice="off" data-kind="">
+<div class="room" id="room">
+
+  <!-- The room: drawn here, no photos. 1600 × 893 units, scaled to the window. -->
+  <svg class="scene" viewBox="0 0 1600 893" aria-hidden="true">
+    <defs>
+      <linearGradient id="g-ceiling" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7F7F8"/><stop offset="1" stop-color="#EDEDF0"/></linearGradient>
+      <linearGradient id="g-wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ECEAF5"/><stop offset=".75" stop-color="#E8E6F2"/><stop offset="1" stop-color="#E2E0EC"/></linearGradient>
+      <linearGradient id="g-left" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#E4E4E7"/><stop offset="1" stop-color="#F4F4F6"/></linearGradient>
+      <linearGradient id="g-right" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#DCDCE0"/><stop offset="1" stop-color="#F1F1F4"/></linearGradient>
+      <linearGradient id="g-floor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E3E3E7"/><stop offset="1" stop-color="#F2F2F4"/></linearGradient>
+      <linearGradient id="g-cab" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#F3F3F5"/><stop offset="1" stop-color="#E2E2E6"/></linearGradient>
+      <linearGradient id="g-chair" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8E8F94"/><stop offset=".55" stop-color="#76777C"/><stop offset="1" stop-color="#5E5F64"/></linearGradient>
+      <linearGradient id="g-chair-seat" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9A9BA0"/><stop offset="1" stop-color="#6E6F74"/></linearGradient>
+      <linearGradient id="g-chrome" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#C9CACE"/><stop offset=".5" stop-color="#F4F4F6"/><stop offset="1" stop-color="#8F9095"/></linearGradient>
+      <radialGradient id="g-table" cx=".5" cy=".35" r=".7"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#EDEDF0"/></radialGradient>
+      <radialGradient id="g-pool" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#1E1A2E" stop-opacity=".16"/><stop offset="1" stop-color="#1E1A2E" stop-opacity="0"/></radialGradient>
+      <filter id="f-soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="10"/></filter>
+    </defs>
+    <!-- ceiling, walls, floor -->
+    <rect width="1600" height="893" fill="url(#g-floor)"/>
+    <rect width="1600" height="70" fill="url(#g-ceiling)"/>
+    <polygon points="0,0 228,62 228,716 0,893" fill="url(#g-left)"/>
+    <rect x="186" y="40" width="42" height="690" fill="#F7F7F9"/>
+    <rect x="224" y="58" width="4" height="660" fill="#D9D9DE"/>
+    <rect x="228" y="62" width="1042" height="654" fill="url(#g-wall)"/>
+    <polygon points="1270,62 1600,0 1600,893 1270,716" fill="url(#g-right)"/>
+    <rect x="1362" y="0" width="66" height="560" fill="#F5F5F7"/>
+    <rect x="1358" y="0" width="5" height="560" fill="#D6D6DB"/>
+    <polygon points="0,893 228,716 1270,716 1600,893" fill="url(#g-floor)"/>
+    <rect x="228" y="712" width="1042" height="6" fill="#D8D7E0"/>
+    <!-- the shelf's ledge -->
+    <ellipse cx="840" cy="700" rx="460" ry="16" fill="url(#g-pool)" filter="url(#f-soft)"/>
+    <rect x="400" y="669" width="870" height="16" rx="2" fill="#FBFBFC"/>
+    <rect x="400" y="683" width="870" height="5" fill="#DCDBE3"/>
+    <!-- the cabinet on the right -->
+    <polygon points="1240,560 1600,520 1600,560 1240,580" fill="#FAFAFB"/>
+    <polygon points="1240,580 1600,560 1600,830 1240,790" fill="url(#g-cab)"/>
+    <line x1="1420" y1="570" x2="1420" y2="812" stroke="#D3D3D8" stroke-width="2"/>
+    <ellipse cx="1420" cy="830" rx="200" ry="14" fill="url(#g-pool)" filter="url(#f-soft)"/>
+    <!-- the table -->
+    <ellipse cx="820" cy="868" rx="360" ry="44" fill="url(#g-pool)" filter="url(#f-soft)"/>
+    <ellipse cx="820" cy="842" rx="330" ry="86" fill="url(#g-table)"/>
+    <ellipse cx="820" cy="842" rx="330" ry="86" fill="none" stroke="#E0E0E5" stroke-width="2"/>
+    <!-- the chair -->
+    <g class="chair">
+      <ellipse cx="290" cy="884" rx="230" ry="20" fill="url(#g-pool)" filter="url(#f-soft)"/>
+      <!-- four-star chrome base -->
+      <path d="M300 800 L300 846" stroke="url(#g-chrome)" stroke-width="11"/>
+      <path d="M300 846 L108 872 M300 846 L470 866 M300 846 L372 893 M300 846 L196 893" stroke="url(#g-chrome)" stroke-width="8" stroke-linecap="round"/>
+      <ellipse cx="300" cy="846" rx="16" ry="6" fill="#B9BABF"/>
+      <!-- the shell: a low back flowing into a long seat -->
+      <path d="M118 724 C 108 676, 112 640, 140 628 C 170 616, 250 622, 312 634 C 344 640, 356 660, 352 690 L 344 736 Z" fill="url(#g-chair)"/>
+      <path d="M140 630 C 200 622, 280 628, 330 640" stroke="#A6A7AC" stroke-width="3" fill="none" opacity=".7"/>
+      <path d="M100 742 C 98 720, 118 710, 160 712 L 452 730 C 500 734, 522 752, 516 774 C 510 794, 482 802, 440 800 L 150 790 C 114 788, 102 768, 100 742 Z" fill="url(#g-chair-seat)"/>
+      <path d="M110 748 C 150 734, 420 742, 506 760" stroke="#B4B5BA" stroke-width="3" fill="none" opacity=".55"/>
+      <path d="M104 770 C 140 796, 420 808, 512 784 L 508 796 C 470 814, 160 808, 112 788 Z" fill="#55565B" opacity=".55"/>
+    </g>
+  </svg>
+  <div class="tint" aria-hidden="true"></div>
+
+  <!-- The back wall: header, results and the shelf -->
+  <section class="ui" id="ui">
+    <header class="head" id="drag">
+      <div class="me">
+        <span class="logo" aria-hidden="true">F</span>
+        <div><b>FindThat</b><small id="count"></small></div>
+      </div>
+      <div class="mode" role="tablist" aria-label="View">
+        <button type="button" role="tab" data-view="wall" aria-selected="false">Wall</button>
+        <button type="button" role="tab" data-view="shelf" aria-selected="true">Shelf</button>
+      </div>
+      <div class="right">
+        <div class="clk"><b id="clock"></b><small id="date"></small></div>
+        <span class="sep" aria-hidden="true"></span>
+        <button type="button" class="icon-btn" id="settings" title="Settings (Ctrl+,)" aria-label="Settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <button type="button" class="query-pill" id="queryPill" title="Change the search (type, or /)">
+      <span id="queryText"></span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/></svg>
+    </button>
+
+    <div class="stage">
+      <div class="pulled" id="pulled" aria-live="polite">
+        <div class="info">
+          <small id="eyebrow"></small>
+          <h1 id="title"></h1>
+          <p id="sub"></p>
+        </div>
+        <div class="deck" id="deck"></div>
+        <aside class="why" id="why">
+          <h2>Why this</h2>
+          <ul id="reasons"></ul>
+          <dl class="facts" id="facts"></dl>
+          <div class="actions">
+            <button type="button" class="primary" id="open">Open <kbd>Enter</kbd></button>
+            <button type="button" class="ghost" id="remove" title="Remove from the index (the original stays)">Remove</button>
+          </div>
+        </aside>
+      </div>
+
+      <div class="wall" id="wall">
+        <div class="track" id="track"></div>
+        <div class="caption" id="caption"><b id="capTitle"></b><span id="capMeta"></span></div>
+      </div>
+
+      <div class="message" id="message">
+        <h2 id="msgTitle"></h2>
+        <p id="msgText"></p>
+        <div class="examples" id="examples"></div>
+      </div>
+    </div>
+
+    <p class="hint"><span id="status" role="status"></span><span id="hintText"></span></p>
+  </section>
+
+  <div class="shelf" id="shelf" aria-label="Results, most relevant first">
+    <div class="spines" id="spines" role="listbox" aria-label="Results"></div>
+    <div class="tip" id="tip" role="tooltip"></div>
+  </div>
+
+  <!-- Back: hides the window -->
+  <button type="button" class="back" id="close" title="Hide (Esc)" aria-label="Hide">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+  </button>
+
+  <!-- The turntable on the cabinet: voice -->
+  <button type="button" class="turntable" id="mic" title="Speak (Ctrl+M)" aria-label="Speak" aria-pressed="false">
+    <svg viewBox="0 0 240 90" aria-hidden="true">
+      <polygon class="tt-top" points="14,26 226,14 236,44 6,58"/>
+      <polygon class="tt-front" points="6,58 236,44 236,62 6,78"/>
+      <rect class="tt-led" x="24" y="64" width="8" height="3" rx="1.5"/>
+      <g transform="translate(104 37) scale(1 .28)">
+        <circle r="72" class="tt-platter"/>
+        <g class="tt-spin">
+          <circle r="66" class="tt-record"/>
+          <circle r="54" class="tt-groove"/><circle r="42" class="tt-groove"/>
+          <path d="M0 -66 A66 66 0 0 1 46 -47 L 0 0 Z" class="tt-shine"/>
+          <circle r="20" class="tt-label"/>
+          <circle r="3" fill="#ddd"/>
+        </g>
+      </g>
+      <g class="tt-arm">
+        <circle cx="200" cy="25" r="6" class="tt-pivot"/>
+        <path d="M200 25 L 150 40 L 140 40" class="tt-rod"/>
+      </g>
+    </svg>
+    <span class="tt-tag" id="voiceTag">Speak</span>
+  </button>
+
+  <!-- The CD on the table: opens the glass text box -->
+  <button type="button" class="cdbox" id="cdbox" title="Type a search ( / )" aria-label="Type a search">
+    <svg viewBox="0 0 190 70" aria-hidden="true">
+      <defs>
+        <linearGradient id="g-cd" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E7EBF5"/><stop offset=".3" stop-color="#F6E3F0"/><stop offset=".5" stop-color="#DDF2EA"/><stop offset=".7" stop-color="#F4F0D8"/><stop offset="1" stop-color="#D9DFF3"/></linearGradient>
+      </defs>
+      <ellipse cx="92" cy="56" rx="88" ry="9" fill="#000" opacity=".16"/>
+      <g class="cd-disc">
+        <ellipse cx="118" cy="38" rx="50" ry="16" fill="url(#g-cd)" stroke="#C9CCD6" stroke-width="1"/>
+        <ellipse cx="118" cy="38" rx="34" ry="11" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width="1"/>
+        <ellipse cx="118" cy="38" rx="9" ry="3" fill="#ECECF1" stroke="#B9BCC7" stroke-width="1"/>
+      </g>
+      <polygon points="26,30 120,26 136,44 40,49" fill="#2B2A31"/>
+      <polygon points="40,49 136,44 136,52 40,58" fill="#121116"/>
+      <polygon points="26,30 40,49 40,58 26,38" fill="#0B0A0E"/>
+      <polygon points="34,32 112,29 116,34 38,37" fill="#fff" opacity=".06"/>
+    </svg>
+    <span class="cd-tag">Type</span>
+  </button>
+
+  <!-- The glass text box -->
+  <div class="glass" id="glass" role="dialog" aria-label="Search" aria-hidden="true">
+    <div class="glass-row">
+      <svg class="g-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+      <input id="q" type="text" autocomplete="off" spellcheck="false" tabindex="-1"
+             placeholder="What are you trying to remember?" aria-label="Search your memory">
+      <div class="levels" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <span class="progress" aria-hidden="true"></span>
+    </div>
+    <nav class="chips" id="chips" aria-label="Sources">
+      <button type="button" data-source="" aria-pressed="true">All</button>
+      <button type="button" data-source="screenshot" aria-pressed="false"><span class="dot s-screenshot"></span>Screenshots</button>
+      <button type="button" data-source="file" aria-pressed="false"><span class="dot s-file"></span>Files</button>
+      <button type="button" data-source="history" aria-pressed="false"><span class="dot s-history"></span>History</button>
+      <button type="button" data-source="bookmark" aria-pressed="false"><span class="dot s-bookmark"></span>Bookmarks</button>
+      <span class="glass-keys"><kbd>↑</kbd><kbd>↓</kbd> choose · <kbd>Enter</kbd> open · <kbd>Esc</kbd> close</span>
+    </nav>
+  </div>
+</div>
+</div>
+<script src="qwebchannel.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -96,14 +96,31 @@ Streamlit's usage statistics are turned off in `.streamlit/config.toml`.
 
 The same index, in a search bar you can call up from anywhere. Double-click
 `desktop.bat` (Windows) or `desktop.command` (macOS), or run `./desktop.sh`
-(Linux). It waits in the system tray. The ✕ button or `Esc` hides it; to quit,
+(Linux). It waits in the system tray. The ← button or `Esc` hides it; to quit,
 use **Settings › Quit FindThat** or the tray icon.
+
+The window is a record room (see `DESIGN.md`): results are records on the
+shelf, the **turntable** on the right is the voice button, the **CD on the
+table** opens a glass box to type in (or just start typing), and the player in
+the middle shows the pick as a photo, a document, a CD or a record, depending
+on what it is, with a note on why it matched.
+
+The room needs Qt WebEngine (`PySide6-WebEngine`, installed by
+`requirements.txt` on Windows, macOS 14 or later and 64-bit Intel/AMD Linux).
+Elsewhere, or with `FINDTHAT_CLASSIC_UI=1`, the app uses the plain search bar.
+To preview the room in a browser with made-up results:
+
+```bash
+python -m http.server -d desktop/web 8765
+```
+
+then open `http://localhost:8765/?demo`.
 
 | Do this | With |
 |---|---|
 | Show or hide the search bar | `Ctrl+Shift+Space` |
 | Open it and start listening | `Ctrl+Alt+F` |
-| Speak while it is open | `Ctrl+M` or the mic button |
+| Speak while it is open | `Ctrl+M` or click the turntable |
 | Choose, open, hide | `↑` `↓`, `Enter`, `Esc` |
 
 Type or say what you remember. A few phrases are actions instead of searches:

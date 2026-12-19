@@ -41,6 +41,16 @@ def main(argv: list[str] | None = None) -> int:
 
     from desktop.hotkey import GlobalHotkeys
 
+    # The record-shelf window needs Qt's web view, which must be set up before
+    # the QApplication exists. Without it, or with FINDTHAT_CLASSIC_UI=1, the
+    # plain search bar is used.
+    webview = None
+    if os.getenv("FINDTHAT_CLASSIC_UI", "") not in ("1", "true", "yes"):
+        try:
+            from desktop import webview
+        except ImportError as exc:
+            print(f"Using the plain search bar: Qt's web view is not available ({exc}).", file=sys.stderr)
+
     app = QApplication(sys.argv[:1] + (argv or []))
     app.setApplicationName("FindThat")
     app.setQuitOnLastWindowClosed(False)
@@ -59,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
     from desktop.window import SearchWindow
     from search.retrieval import SearchEngine
 
-    window = SearchWindow()
+    window = webview.WebSearchWindow() if webview else SearchWindow()
 
     class Signals(QObject):  # hotkeys fire on their own thread
         toggle = Signal()
