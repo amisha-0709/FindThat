@@ -10,6 +10,7 @@ exact keyword:
 - "that purple project management website I saw last week"
 - "hackathon prize I saw last week"
 - "that job posting needing LangGraph"
+- "an image with coffee on it"
 
 [Quick start](#quick-start) · [Using it](#using-it) · [Privacy](#privacy) ·
 [How it works](#how-it-works) · [Developer guide](docs/development.md)
@@ -18,7 +19,7 @@ exact keyword:
 
 | Source | How it gets in |
 |---|---|
-| Screenshots and images | Read with on-device text recognition (OCR); optionally also described by Google Gemini |
+| Screenshots and images | Read with on-device text recognition (OCR); a local picture model also sees what is in them; optionally described by Google Gemini |
 | Documents (PDF, DOCX, TXT) | Text is extracted, and results point to the matching page or section |
 | Browser history and bookmarks | Exported from Chrome with the included extension |
 
@@ -60,8 +61,8 @@ only.
 - **Watch folders** in the sidebar to index new files automatically while the
   app runs.
 - **Read results**: each shows its source, date, why it matched and related
-  items. **Open original** opens the page or file; **Remove from index** forgets
-  it and leaves the original alone.
+  items. Titles of Chrome pages are links. **Open original** opens the page or
+  file; **Remove from index** forgets it and leaves the original alone.
 
 ### Desktop app
 
@@ -79,6 +80,10 @@ system tray.
 You can also say or type commands: "open", "open the second one",
 "only screenshots" (or files, history, bookmarks), "show everything",
 "settings", "clear search" and "close".
+
+The panel on the right shows the selected result: the picture, a link to open
+it, why it matched and related items. When nothing matches well, it says so and
+lists the three closest.
 
 To change the shortcuts or speech model, set `FINDTHAT_HOTKEY`,
 `FINDTHAT_VOICE_HOTKEY` or `FINDTHAT_WHISPER_MODEL` in `.env`. On macOS,
@@ -103,31 +108,33 @@ that.
 - Your index stays on your computer, in the `data/` folder.
 - Screenshots go to Google Gemini **only if you tick the box** that allows it.
   This needs your own API key: copy `.env.example` to `.env` and add it.
+- Pictures are understood by a model on your computer.
 - Voice is transcribed on your computer. Recordings are never saved or sent.
 - Only folders you choose are watched.
 - In the web app, **Privacy** in the sidebar lets you list patterns that are
   never indexed, or delete the whole index.
 
 The internet is used to install FindThat and to download its models once: about
-30 MB for search, and about 150 MB for speech the first time you use voice.
+30 MB for search, about 350 MB for pictures when the first one is added, and
+about 150 MB for speech the first time you use voice.
 
 ## How it works
 
 1. Every source is converted to one common item format and indexed on your computer.
 2. A query is read for clues such as dates ("last week"), source type
    ("screenshot") and colours.
-3. Matches are found by meaning, by keyword and by shared names, sites or topics.
-4. Results are ranked, and each one says why it matched.
+3. Matches are found by meaning, by keyword, by shared names, sites or topics,
+   and by what a picture shows.
+4. Results are ranked, weak ones are held back, and each one says why it matched.
 
-In our [benchmark](docs/benchmark.md) (110 labelled queries over 10,000 items),
-the default model puts a right item in the top five for 95 queries, with a
+In our [benchmark](docs/benchmark.md) (115 labelled queries over 10,000 items),
+the default model puts a right item in the top five for 100 queries, with a
 typical search time under 6 ms. Most misses are paraphrases. Details are in the
 [developer guide](docs/development.md#search).
 
 ## Project
 
-A hackathon MVP, built one pull request per feature. All features below are in
-`main`.
+A hackathon MVP, built one pull request per feature.
 
 | Area | Owner |
 |---|---|
