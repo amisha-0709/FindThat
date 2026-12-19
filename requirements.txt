@@ -14,6 +14,8 @@ numpy>=2.0
 pymupdf>=1.24                # PDF text extraction
 python-docx>=1.1             # DOCX text extraction
 pillow>=10.0                 # screenshots
+rapidocr>=3.0                # local OCR for screenshots
+onnxruntime>=1.18            # runs the OCR models
 
 # Screenshot understanding / query interpretation (optional cloud AI)
 google-genai>=1.0
