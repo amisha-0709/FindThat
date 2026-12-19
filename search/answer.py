@@ -37,6 +37,7 @@ MAX_SOURCES = 5
 PASSAGE_CHARS = 600
 MIN_SOURCE_RELEVANCE = 0.02   # reranker score below which a result isn't sent
 CACHE_SIZE = 64
+NOT_FOUND = "Not in your memory."
 
 QUESTION_START = re.compile(
     r"^(what|when|where|who|whom|which|why|how|is|are|was|were|do|does|did|can|could|"
@@ -154,9 +155,13 @@ def answer_question(question: str, results: list[Scored], consent: bool,
         generate = gemini_generate(keys)
     numbered = "\n\n".join(f"[{n}] {passage(h)}" for n, h in enumerate(sources, start=1))
     text = generate(PROMPT.format(question=question.strip(), sources=numbered))
-    cited = {int(n) for n in re.findall(r"\[(\d+)\]", text)}
-    reply = Answer(text=text or "Not in your memory.", sources=sources,
-                   cited=sorted(n for n in cited if 1 <= n <= len(sources)),
+    cited = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text)
+                    if 1 <= int(n) <= len(sources)})
+    if not cited:
+        # Only answers built from the user's own items are shown: text that
+        # cites none of them may come from the model's general knowledge.
+        text = NOT_FOUND
+    reply = Answer(text=text, sources=sources, cited=cited,
                    model=getattr(generate, "model", ""))
     _cache[key] = reply
     if len(_cache) > CACHE_SIZE:

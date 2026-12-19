@@ -241,7 +241,7 @@ def draw_answer(question: str, results) -> None:
         return
     if reply is None:
         return
-    numbers = reply.cited or range(1, len(reply.sources) + 1)
+    numbers = reply.cited  # "Not in your memory." cites nothing, so lists nothing
     links = []
     for n in numbers:
         item = reply.sources[n - 1].item
@@ -250,8 +250,8 @@ def draw_answer(question: str, results) -> None:
         links.append(f"<a href='{html.escape(ref, quote=True)}' target='_blank' rel='noopener'>"
                      f"{label}</a>" if is_web(ref) else label)
     with st.container(border=True):
-        st.markdown(f"<p style='margin:0'>{html.escape(reply.text)}</p>"
-                    f"<p class='ft-related'>Sources: {' · '.join(links)}</p>",
+        st.markdown(f"<p style='margin:0'>{html.escape(reply.text)}</p>" +
+                    (f"<p class='ft-related'>Sources: {' · '.join(links)}</p>" if links else ""),
                     unsafe_allow_html=True)
 
 

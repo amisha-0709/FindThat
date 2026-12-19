@@ -167,3 +167,26 @@ def _fake_screenshots(paths, consent, seen=None):
     p = Path(list(paths)[0])
     return ScreenshotResult(items=[Item(source_type="screenshot", title=p.stem,
                                         content="purple pricing page", original_reference=str(p))])
+
+
+@pytest.mark.parametrize("reply_text, shown, sources", [
+    ("The prize pool is ₹50,000 [1].", "₹50,000", True),
+    ("The capital of Peru is Lima.", "Not in your memory.", False),  # cites nothing
+])
+def test_answer_box_shows_only_answers_from_your_memory(monkeypatch, reply_text, shown, sources):
+    from streamlit.testing.v1 import AppTest
+
+    import search.answer as answer
+    real = answer.answer_question
+    answer._cache.clear()
+    monkeypatch.setattr(answer, "answer_question",
+                        lambda q, results, consent: real(q, results, consent,
+                                                         generate=lambda prompt: reply_text))
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60).run()
+    next(b for b in at.button if b.label == "Load sample data").click().run()
+    next(c for c in at.checkbox if c.label.startswith("Answer questions")).check().run()
+    at.text_input[0].input("how big is the hackathon prize?").run()
+    assert not at.exception
+    page = " ".join(m.value for m in at.markdown)
+    assert shown in page
+    assert ("Sources: " in page) is sources

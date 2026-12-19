@@ -396,10 +396,10 @@ class SearchWindow(QWidget):
         text = html.escape(reply.text)
         for n in range(1, len(reply.sources) + 1):  # [2] opens source 2
             text = text.replace(f"[{n}]", f"<a href='src:{n}'>[{n}]</a>")
-        cited = reply.cited or range(1, len(reply.sources) + 1)
+        cited = reply.cited  # "Not in your memory." cites nothing, so lists nothing
         names = " · ".join(f"<a href='src:{n}'>[{n}] {html.escape(_short(reply.sources[n - 1].item.title, 40))}</a>"
                            for n in cited)
-        self.answer.setText(f"{text}<br><span style='color:#6F6E77'>{names}</span>")
+        self.answer.setText(f"{text}<br><span style='color:#6F6E77'>{names}</span>" if names else text)
         self.answer.show()
 
     def _show_results(self, results: list) -> None:

@@ -236,7 +236,10 @@ query ─► understand ─► 4 retrievers ─► rank fusion ─► score + ex
    "Answer questions with Gemini" box ticked, the question and short passages
    (≤ 600 characters each) from the best 5 results go to Gemini, which must
    answer only from them and cite them as [1], [2], or say "Not in your memory."
-   The citations are links to the results. Whole files and images are never sent.
+   The citations are links to the results. An answer that cites none of your
+   results is replaced by "Not in your memory.", so you never get Gemini's general
+   knowledge or a web search: answers come only from your own files, screenshots,
+   history and bookmarks. Whole files and images are never sent.
 
 A cross-encoder reranker (`Xenova/ms-marco-MiniLM-L-6-v2`, about 80 MB) picks
 the answer's sources. It can also reorder the results with `FINDTHAT_RERANK=1`,

@@ -229,3 +229,10 @@ def test_a_bare_weekday_is_not_a_date():
     assert parse_query("registration closes friday", now=NOW).date_start is None
     assert parse_query("black friday sale", now=NOW).date_start is None
     assert parse_query("pdf from friday", now=NOW).date_start is not None
+
+
+def test_an_answer_that_cites_nothing_is_not_shown(engine):
+    results = engine.search("visa appointment").results
+    reply = answer_question("what is the capital of peru?", results, consent=True,
+                            generate=lambda prompt: "The capital of Peru is Lima.")
+    assert reply.text == "Not in your memory." and not reply.found and reply.cited == []
