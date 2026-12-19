@@ -202,7 +202,7 @@ def _extract_date(text: str) -> tuple[str | None, str]:
         if m:
             return label, lowered.replace(m.group(0), " ")
     days = "|".join(WEEKDAYS)
-    m = re.search(rf"\b(?:(last)\s+|(?:on|from|this past)\s+)?({days})\b", lowered)
+    m = re.search(rf"\b(?:(last)|on|from|since|this past)\s+({days})\b", lowered)
     if m:
         return f"{'last' if m.group(1) else 'on'}_{m.group(2)}", lowered.replace(m.group(0), " ")
     m = re.search(rf"\b(?:on\s+)?({_MONTH_RE})\s+{_ORD}\b", lowered) or \

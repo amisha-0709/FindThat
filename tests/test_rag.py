@@ -223,3 +223,9 @@ def test_weekdays_months_and_days(text, start, end):
 @pytest.mark.parametrize("text", ["may I see the report", "march forward", "the 2nd draft"])
 def test_month_words_alone_are_not_dates(text):
     assert parse_query(text, now=NOW).date_start is None
+
+
+def test_a_bare_weekday_is_not_a_date():
+    assert parse_query("registration closes friday", now=NOW).date_start is None
+    assert parse_query("black friday sale", now=NOW).date_start is None
+    assert parse_query("pdf from friday", now=NOW).date_start is not None
