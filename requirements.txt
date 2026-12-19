@@ -6,9 +6,11 @@ streamlit>=1.40
 python-dotenv>=1.0
 
 # Storage and search
-chromadb>=1.0
-sentence-transformers>=3.0   # pulls in torch
 numpy>=2.0
+model2vec>=0.4               # default embedder: fast, no torch
+# Optional, slower alternatives:
+#   sentence-transformers>=3.0   (FINDTHAT_EMBEDDER=minilm; pulls in torch)
+#   chromadb>=1.0                (Index(..., prefer_chroma=True))
 
 # Ingestion
 pymupdf>=1.24                # PDF text extraction

@@ -25,8 +25,8 @@ Shared parts:
 | Part | Folder | Status |
 |---|---|---|
 | Common item schema | `storage/models.py` | ✅ in `main` |
-| Storage (SQLite + ChromaDB) | `storage/` | to do |
-| Hybrid search and ranking | `search/` | to do |
+| Storage (SQLite + FTS5 + in-memory vectors), Justin | `storage/` | ✅ in review |
+| Hybrid search and ranking, Justin | `search/` | ✅ in review |
 | Streamlit interface | `app.py` | to do |
 
 Every source returns a list of `Item`s (see below), so each feature can be
@@ -203,9 +203,69 @@ python -m ingestion.watcher ~/Documents ~/Downloads --once
 | Chrome history and bookmarks (Amisha) | `parse_chrome_file(bytes)`; the extension saves exports to Downloads | Indexes each new export automatically. Ids are per URL, so a newer export updates pages instead of duplicating them. Deleting an export from Downloads keeps the history it imported. |
 | Screenshots (Manish) | `process_screenshots([path], consent=...)` | Indexes new screenshots as they appear. Cloud vision only with the user's consent, else local OCR. Ids come from the image's bytes, so the same screenshot in two folders is one item, and it stays searchable until the last copy is deleted. |
 | Files (Justin) | `ingest_document(path)` | Indexes new and changed documents, replaces the old chunks of a changed file, and removes a deleted file's chunks. |
-| Storage and search (to do) | needs `upsert(items)` and `delete(ids)` | Connect them as `Watcher(folders, on_index=store.upsert, on_remove=store.delete)`. Every source arrives as the same `Item`, so search needs nothing source-specific. |
+| Storage and search (Justin) | `Index.upsert(items)` and `Index.delete(ids)` | Connected as `Watcher(folders, on_index=index.upsert, on_remove=index.delete)`. Every source arrives as the same `Item`, so search needs nothing source-specific. With consent, `enrich=enricher.submit` adds cloud descriptions to screenshots in the background. |
 | Streamlit app (to do) | asks the user for folders and screenshot consent | Starts `watcher.start()` once (e.g. in `st.cache_resource`), shows `ScanReport` errors and warnings, and calls `watcher.forget(path)` when a user removes a file's result. |
 
 Uploads made in the app go to the same functions, so an uploaded file and a
 watched file produce identical items.
 
+
+## Storage and search
+
+Owner: Justin. Everything runs locally; a search makes no model or cloud call
+except turning the query into a vector.
+
+```python
+from storage.index import Index
+from search.hybrid import search, keyword_only
+
+index = Index("data")                       # data/findthat.db, data/vectors_*.npz, data/.thumbs/
+index.upsert(items)                         # list[Item] from any source
+response = search(index, "AI internship screenshot I saw last week mentioning Python and LangGraph")
+for r in response.results:
+    print(r.item.title, r.why)              # ['mentions LangGraph, Python', 'Screenshot · Tue 15 Dec 2026 (last week)']
+response.timings                            # ms per stage
+keyword_only(index, "langg")                # instant results while typing (prefix match)
+```
+
+How a search runs:
+
+1. **Read the query** (`search/query_parser.py`, rules only): dates ("yesterday",
+   "last week", "in March", "on Tuesday") and sources ("screenshot", "pdf",
+   "bookmark", "website") become filters; the rest is matched.
+2. **Three retrievers**, on the filtered items only:
+   * meaning: the query vector against every stored vector, exact, in memory (`storage/vector_store.py`)
+   * keywords: SQLite FTS5 with BM25, for names, numbers, ids and URLs (`storage/database.py`)
+   * entity links: items linked to the technologies, sites, names, tags and colours the
+     query names (`storage/entities.py`). This is a light knowledge graph in two SQLite
+     tables; it also links the same thing across sources (a screenshot and a web page
+     about one job). Entities on more than 2% of all items are too common to help and
+     are skipped.
+3. **Reciprocal Rank Fusion** merges the three lists; an item found by several rises.
+4. Chunks of one document are grouped, and each result says **why** it matched.
+
+### Why it is fast
+
+| What | Choice | Effect |
+|---|---|---|
+| Query embedding | Model2Vec `potion-base-8M` (static, no torch) by default | ~1 ms per query; loads in under a second |
+| Vector search | NumPy matrix in memory, exact | ~1.5 ms over 10,000 items; no misses |
+| Keyword search | SQLite FTS5, prefix index | ~0.2 ms; search-as-you-type |
+| Repeated queries | LRU cache of query vectors | the model is skipped |
+| Result images | 320 px WebP thumbnails made at index time (`data/.thumbs/`) | no full-size screenshots on the results page |
+| New screenshots | with consent: local OCR first, cloud description later (`search/enrich.py`) | searchable in about a second; Gemini replies cached by image hash |
+| SQLite | WAL, `synchronous=NORMAL`, mmap | fast commits while the watcher writes |
+
+Measured with `python scripts/bench.py` (20 labelled queries, needle items
+hidden in generated filler; full table in [docs/benchmark.md](docs/benchmark.md)):
+
+| Embedder | Cold start | Search P50 at 10,000 items | Hit@5 |
+|---|---:|---:|---:|
+| Model2Vec (default) | 0.7 s | 2.3 ms | 20/20 |
+| MiniLM (sentence-transformers) | 4.3 s | 16–124 ms | 20/20 |
+| Hashing fallback | 0.1 s | 1.8 ms | 20/20 (16/20 by meaning alone) |
+
+Choose another embedder with `FINDTHAT_EMBEDDER=minilm` (needs
+`pip install sentence-transformers`) or `FINDTHAT_EMBEDDER=hash`. Each model
+keeps its own vectors, so switching only re-embeds. ChromaDB is still
+supported with `Index("data", prefer_chroma=True)` (`pip install chromadb`).
