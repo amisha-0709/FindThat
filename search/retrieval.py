@@ -210,6 +210,12 @@ class SearchEngine:
             qvec = self.query_vector(q.semantic_query)
             semantic = self.vectors.query(qvec, SEMANTIC_CANDIDATES, q.source_type)
             keyword_ids = self.db.keyword_candidates(q.keywords, q.source_type, KEYWORD_CANDIDATES)
+            if q.date_start and q.date_end:  # the remembered window first, so the cap can't cut it
+                window = self.db.keyword_candidates(
+                    q.keywords, q.source_type, KEYWORD_CANDIDATES,
+                    since=(q.date_start - DATE_GRACE).isoformat(timespec="seconds"),
+                    until=(q.date_end + DATE_GRACE).isoformat(timespec="seconds"))
+                keyword_ids = list(dict.fromkeys([*window, *keyword_ids]))
             linked = self.linked_items(q.semantic_query, q.source_type)
 
         # Only candidates are loaded and scored, never every item.

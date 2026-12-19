@@ -148,18 +148,30 @@ class Database:
 
     # --- keyword index -----------------------------------------------------
     def keyword_candidates(self, keywords: list[str], source_type: str | None = None,
-                           limit: int = 500) -> list[str]:
+                           limit: int = 500, since: str | None = None,
+                           until: str | None = None) -> list[str]:
         """Ids of items that may contain any keyword, best BM25 match first.
 
         A superset of what search.ranking.keyword_hits accepts (same light
         stemming: a long word matches by its start), so exact scoring can run
-        on these candidates only instead of on every item.
+        on these candidates only instead of on every item. `since`/`until`
+        (ISO timestamps) keep a remembered date window from being crowded out
+        by better keyword matches outside it.
         """
         match = " OR ".join(f"({t})" for t in map(fts_term, keywords) if t)
         if not match:
             return []
-        where = " AND i.source_type = ?" if source_type else ""
-        args = [match, *([source_type] if source_type else []), limit]
+        where, args = "", [match]
+        if source_type:
+            where += " AND i.source_type = ?"
+            args.append(source_type)
+        if since:  # timestamps are naive local ISO strings, so text order is time order
+            where += " AND i.timestamp >= ?"
+            args.append(since)
+        if until:
+            where += " AND i.timestamp <= ?"
+            args.append(until)
+        args.append(limit)
         with self.lock:
             try:
                 rows = self.conn.execute(

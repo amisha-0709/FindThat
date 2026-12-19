@@ -80,7 +80,8 @@ class Enricher:
             self.errors[str(path)] = f"{type(exc).__name__}: {exc}"
             return False
         item_id = "shot_" + hashlib.sha256(data).hexdigest()[:16]
-        # Write after the OCR entry, never before it, or the OCR entry would win.
+        # The watcher submits only after storing the OCR entry, so this write
+        # always comes last. A direct call may come first: wait for the entry.
         deadline = time.monotonic() + self.wait_seconds
         while self.engine.db.get(item_id) is None:
             if time.monotonic() > deadline:

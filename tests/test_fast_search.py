@@ -175,3 +175,30 @@ def test_without_consent_nothing_is_queued(tmp_path, monkeypatch):
     Watcher([tmp_path], on_index=engine.index, state_path=None, settle_seconds=0,
             screenshot_consent=False, enrich=queued.append).scan()
     assert queued == [] and engine.db.count() == 1
+
+
+def test_keyword_cap_never_crowds_out_the_remembered_dates(monkeypatch):
+    monkeypatch.setattr("search.retrieval.KEYWORD_CANDIDATES", 5)
+    monkeypatch.setattr("search.retrieval.SEMANTIC_CANDIDATES", 0)  # keyword path only
+    e = SearchEngine(None)
+    # Ten old reports that match "report" better than the one from yesterday.
+    e.index([make("report report report notes", id=f"old{i}", when="2026-01-0%dT10:00:00" % (i % 9 + 1))
+              for i in range(10)]
+            + [make("Weekly report", id="new", when="2026-12-19T09:00:00")])
+    r = e.search("report from yesterday", now=NOW)
+    assert r.relaxed_filters == [] and [x.item.id for x in r.results] == ["new"]
+
+
+def test_enrichment_is_queued_only_after_the_ocr_entry_is_stored(tmp_path, monkeypatch):
+    Image.new("RGB", (50, 50), "white").save(tmp_path / "a.png")
+    monkeypatch.setattr("ingestion.screenshots.local_ocr", lambda image: "ocr")
+    order = []
+    from ingestion.watcher import Watcher
+    w = Watcher([tmp_path], on_index=lambda items: order.append("stored"), state_path=None,
+                settle_seconds=0, screenshot_consent=True, enrich=lambda p: order.append("queued"))
+    w.scan()
+    (tmp_path / "a.png").touch()  # re-saved with the same bytes: indexed again
+    import os
+    os.utime(tmp_path / "a.png", (1, 1))
+    w.scan()
+    assert order == ["stored", "queued", "stored", "queued"]

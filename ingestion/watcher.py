@@ -82,9 +82,13 @@ class Ingested(list):
     """A handler's items, plus a note when it indexed with a fallback
     (e.g. a screenshot read by local OCR because the vision call failed)."""
 
-    def __init__(self, items=(), warning: str = ""):
+    def __init__(self, items=(), warning: str = "",
+                 after_index: Callable[[], None] | None = None):
         super().__init__(items)
         self.warning = warning
+        # Run once the items are stored (e.g. queue a slower enrichment pass,
+        # which must never be overtaken by this entry).
+        self.after_index = after_index
 
 
 @dataclass
@@ -157,9 +161,8 @@ def _screenshot_ingester(consent: bool,
         result = process_screenshots([path], consent=consent and not two_pass)
         if result.errors and not result.items:
             raise ValueError("; ".join(result.errors.values()))
-        if two_pass and result.items:
-            enrich(path)
-        return Ingested(result.items, "; ".join(result.warnings.values()))
+        after = (lambda: enrich(path)) if two_pass and result.items else None
+        return Ingested(result.items, "; ".join(result.warnings.values()), after_index=after)
     return ingest
 
 
@@ -344,6 +347,8 @@ class Watcher:
                 new_ids = [it.id for it in items]
                 if items:
                     self.on_index(items)
+                    if getattr(items, "after_index", None):
+                        items.after_index()
                 self.seen[key] = {"sig": sig, "ids": new_ids if handler.remove_on_delete else [],
                                   "handler": handler.name}
                 if previous and handler.remove_on_delete:
