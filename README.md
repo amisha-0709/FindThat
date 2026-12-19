@@ -9,17 +9,27 @@ project management website I saw last week"), not by file name or exact keywords
 
 ## Status
 
-Hackathon MVP, built feature by feature, one pull request per feature:
+Hackathon MVP, built feature by feature, one pull request per feature.
 
-| Feature | Folder | Status |
+### Who builds what
+
+| Data source | How | Owner | Folder | Status |
+|---|---|---|---|---|
+| Bookmarks and history | Chrome API | Amisha | `extension/`, `ingestion/history.py`, `ingestion/bookmarks.py`, `ingestion/chrome_import.py` | ✅ in review |
+| Screenshots | OCR + vision | Manish | `ingestion/screenshots.py` | to do |
+| Files (PDF, DOCX, TXT) | Text extraction | Justin | `ingestion/documents.py` | to do |
+
+Shared parts:
+
+| Part | Folder | Status |
 |---|---|---|
 | Common item schema | `storage/models.py` | ✅ in `main` |
-| Chrome history and bookmarks | `extension/`, `ingestion/history.py`, `ingestion/bookmarks.py`, `ingestion/chrome_import.py` | ✅ |
-| Screenshot intelligence | `ingestion/screenshots.py` | to do |
-| Document ingestion (PDF, DOCX, TXT) | `ingestion/documents.py` | to do |
 | Storage (SQLite + ChromaDB) | `storage/` | to do |
 | Hybrid search and ranking | `search/` | to do |
 | Streamlit interface | `app.py` | to do |
+
+Every source returns a list of `Item`s (see below), so each feature can be
+built and tested on its own before search and the interface are ready.
 
 ## Setup
 
