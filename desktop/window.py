@@ -14,14 +14,16 @@ import webbrowser
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Callable
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QKeySequence, QPixmap, QShortcut
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QGuiApplication, QIcon, QImageReader, QKeySequence, QPixmap, QShortcut,
+)
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from app_support import is_web, meta_line, open_original, snippet, thumbnail
+from app_support import is_web, meta_line, open_original, snippet
 from desktop.commands import could_become_command, parse_command
 from desktop.voice import Recorder, Transcriber, VoiceError
 from search.answer import answer_question, is_question
@@ -46,7 +48,6 @@ QLabel#title { font-size: 16px; font-weight: 700; }
 QLabel#answer { background: #F4F1FF; border-radius: 10px; padding: 8px; }
 """
 
-PREVIEW_WIDTH = 300
 
 
 def _link_label(name: str, on_click) -> QLabel:
@@ -74,6 +75,27 @@ def _label(name: str = "") -> QLabel:
     if name:
         label.setObjectName(name)
     return label
+
+
+def load_picture(item, width: int, height: int) -> QPixmap | None:
+    """A screenshot scaled to fit, or None when there is no readable image."""
+    if item.source_type != "screenshot" or is_web(item.original_reference):
+        return None
+    reader = QImageReader(item.original_reference)
+    reader.setAutoTransform(True)  # photos of screens carry a rotation flag
+    size = reader.size()
+    if size.isValid() and (size.width() > width or size.height() > height):
+        # Scale while decoding, so a very tall page capture stays cheap.
+        side = max(width, height) if reader.transformation().value & 4 else None
+        box = QSize(side, side) if side else QSize(width, height)
+        reader.setScaledSize(size.scaled(box, Qt.AspectRatioMode.KeepAspectRatio))
+    image = reader.read()
+    if image.isNull():
+        return None
+    if image.width() > width or image.height() > height:
+        image = image.scaled(width, height, Qt.AspectRatioMode.KeepAspectRatio,
+                             Qt.TransformationMode.SmoothTransformation)
+    return QPixmap.fromImage(image)
 
 
 class SearchWindow(QWidget):
@@ -133,11 +155,14 @@ class SearchWindow(QWidget):
         self.mic.clicked.connect(self.toggle_voice)
         settings = QPushButton("Settings", toolTip="Settings (Ctrl+,)")
         settings.clicked.connect(lambda: self.on_settings())
-        for button in (self.mic, settings):
+        close = QPushButton("✕", objectName="close", toolTip="Hide (Esc)")
+        close.clicked.connect(self.hide)
+        for button in (self.mic, settings, close):
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         top.addWidget(self.input, 1)
         top.addWidget(self.mic)
         top.addWidget(settings)
+        top.addWidget(close)
         layout.addLayout(top)
 
         chips = QHBoxLayout()
@@ -160,6 +185,7 @@ class SearchWindow(QWidget):
         body = QHBoxLayout()
         self.list = QListWidget()
         self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.list.setIconSize(QSize(64, 44))
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.list.currentRowChanged.connect(self._show_detail)
@@ -168,18 +194,17 @@ class SearchWindow(QWidget):
 
         detail = QWidget(objectName="detail")
         side = QVBoxLayout(detail)
-        self.preview = QLabel()
-        self.preview.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        self.preview.hide()
         self.title, self.meta = _label("title"), _label("muted")
         self.link = _link_label("muted", self._link)  # the page or file, clickable
         self.snippet, self.why = _label(), _label("muted")
         self.related = _link_label("muted", self._link)
-        for widget in (self.preview, self.title, self.link, self.meta, self.snippet, self.why,
+        self.picture = QLabel(alignment=Qt.AlignmentFlag.AlignHCenter)
+        for widget in (self.title, self.link, self.meta, self.picture, self.snippet, self.why,
                        self.related):
             side.addWidget(widget)
         side.addStretch()
         self.scroll = QScrollArea(widgetResizable=True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll.setWidget(detail)
         self.scroll.viewport().setStyleSheet("background: transparent;")
         right = QVBoxLayout()
@@ -240,6 +265,11 @@ class SearchWindow(QWidget):
             self.status.setText("Voice cancelled.")
         else:
             self.hide()
+
+    def mousePressEvent(self, event) -> None:
+        # No title bar, so dragging any empty part of the window moves it.
+        if event.button() == Qt.MouseButton.LeftButton and self.windowHandle():
+            self.windowHandle().startSystemMove()
 
     def hideEvent(self, event) -> None:
         self.cancel_voice()  # the microphone never stays on behind a hidden window
@@ -378,6 +408,9 @@ class SearchWindow(QWidget):
         for hit in results:
             title = " ".join(hit.item.title.split())
             entry = QListWidgetItem(f"{title}\n{meta_line(hit.item)}")
+            thumbnail = load_picture(hit.item, 64, 44)
+            if thumbnail:
+                entry.setIcon(QIcon(thumbnail))
             self.list.addItem(entry)
         self.list.setCurrentRow(0 if results else -1)
         self._show_detail(self.list.currentRow())
@@ -390,7 +423,10 @@ class SearchWindow(QWidget):
         self.snippet.setText(snippet(item, self._keywords, limit=600) if item else "")
         self.why.setText("Why: " + " · ".join(hit.reasons) if hit else "")
         self.link.setText(self._link_html(item) if item else "")
-        self._show_preview(item)
+        width = max(200, self.scroll.viewport().width() - 36)
+        picture = load_picture(hit.item, width, 260) if hit else None
+        self.picture.setPixmap(picture or QPixmap())
+        self.picture.setVisible(picture is not None)
         self._related = self.library.engine.related(item.id) if item and self.library else []
         self.related.setText("Related: " + " · ".join(
             f"<a href='rel:{n}'>{html.escape(_short(other.title, 40))}</a>"
@@ -406,17 +442,6 @@ class SearchWindow(QWidget):
         if ref:
             return f"<a href='open'>Open {html.escape(_short(ref.replace(chr(92), '/').rsplit('/', 1)[-1], 60))}</a>"
         return ""
-
-    def _show_preview(self, item) -> None:
-        data = thumbnail(item.original_reference) if item and item.source_type == "screenshot" else None
-        pixmap = QPixmap()
-        if data and pixmap.loadFromData(data):
-            self.preview.setPixmap(pixmap.scaledToWidth(
-                min(PREVIEW_WIDTH, pixmap.width()), Qt.TransformationMode.SmoothTransformation))
-            self.preview.show()
-        else:
-            self.preview.clear()
-            self.preview.hide()
 
     def _link(self, href: str) -> None:
         """A click on a link in the detail panel or the answer."""

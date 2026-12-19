@@ -103,7 +103,8 @@ Streamlit's usage statistics are turned off in `.streamlit/config.toml`.
 
 The same index, in a search bar you can call up from anywhere. Double-click
 `desktop.bat` (Windows) or `desktop.command` (macOS), or run `./desktop.sh`
-(Linux). It waits in the system tray.
+(Linux). It waits in the system tray. The ✕ button or `Esc` hides it; to quit,
+use **Settings › Quit FindThat** or the tray icon.
 
 | Do this | With |
 |---|---|

@@ -11,9 +11,10 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 
+from PIL import Image  # noqa: E402
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
 from app_support import load_demo  # noqa: E402
 from desktop.commands import Command, could_become_command, parse_command  # noqa: E402
@@ -208,6 +209,12 @@ def test_escape_and_hiding_turn_the_microphone_off(window):
     assert not window.recorder.recording
 
 
+def test_close_button_hides_the_window(window):
+    close = next(b for b in window.findChildren(QPushButton) if b.text() == "✕")
+    QTest.mouseClick(close, Qt.MouseButton.LeftButton)
+    assert not window.isVisible()
+
+
 def test_cancelled_transcription_is_ignored(window):
     pending = []
     window.run = lambda work, done: pending.append((work, done))
@@ -322,19 +329,6 @@ def test_link_text_from_pages_is_escaped(window, library):
     assert "<script>" not in window.link.text() and "&lt;script&gt;" in window.link.text()
 
 
-def test_screenshot_shows_its_picture(window, library, tmp_path):
-    from PIL import Image
-    path = tmp_path / "IMG_quokka.png"
-    Image.new("RGB", (800, 400), "orange").save(path)
-    library.engine.index([Item(id="shot_q", source_type="screenshot", title="IMG_quokka",
-                               content="quokka", original_reference=str(path))])
-    window.heard("quokka")
-    assert window.results[0].item.id == "shot_q"
-    assert not window.preview.isHidden() and window.preview.pixmap().width() <= 300
-    window.heard("hackathon")
-    assert window.preview.isHidden()
-
-
 def test_questions_get_an_answer_only_with_consent(window, library, monkeypatch):
     import desktop.window as dw
     from search.answer import Answer
@@ -362,3 +356,25 @@ def test_questions_get_an_answer_only_with_consent(window, library, monkeypatch)
 def test_nothing_matching_says_so_and_offers_the_closest(window):
     window.heard("xylophone repair manual")
     assert window.status.text().startswith("Nothing matches")
+
+
+@pytest.mark.parametrize("ext", ["png", "jpg", "webp"])
+def test_screenshot_results_show_the_picture(window, library, tmp_path, ext):
+    path = tmp_path / f"shot.{ext}"
+    Image.new("RGB", (1200, 3000), (110, 60, 180)).save(path)
+    library.engine.index([Item(id="shot_1", source_type="screenshot", title="zebra board",
+                               content="zebra", original_reference=str(path))])
+    window.heard("zebra screenshot")
+    shown = window.picture.pixmap()
+    assert not window.picture.isHidden() and 0 < shown.height() <= 260
+    assert not window.list.item(0).icon().isNull()
+
+
+def test_no_picture_for_other_results_or_missing_files(window, library, tmp_path):
+    library.engine.index([Item(id="shot_2", source_type="screenshot", title="okapi board",
+                               content="okapi", original_reference=str(tmp_path / "gone.png"))])
+    window.heard("okapi screenshot")
+    assert window.results and window.picture.isHidden()
+    window.set_source(None)
+    window.heard(QUERY)
+    assert window.picture.isHidden()
