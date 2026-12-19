@@ -1,0 +1,22 @@
+# Python environment (recreate from requirements.txt)
+.venv/
+venv/
+env/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets
+.env
+
+# Local index and imported data: personal, never commit
+data/
+*.db
+
+# Exports from the Chrome extension may contain your browsing history
+findthat-export*.json
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
