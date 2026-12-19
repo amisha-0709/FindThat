@@ -28,8 +28,8 @@ Shared parts:
 | Storage (SQLite + FTS5 keyword index + entity links + in-memory vectors) | `storage/database.py`, `storage/vector_store.py`, `storage/entities.py` | ✅ in `main` |
 | Embeddings, hybrid search and ranking | `search/` | ✅ in `main` |
 | Local app (Streamlit) and launchers | `app.py`, `app_support.py`, `run.*` | ✅ in `main` |
-| Voice search (local Whisper), staged results, richer result cards | `search/voice.py`, `app.py` | 🔄 in review |
-| Benchmark: 110 labelled queries, Hit@5, MRR, Precision@5 | `scripts/bench.py`, `scripts/bench_cases.py` | 🔄 in review |
+| Voice search (local Whisper), staged results, richer result cards | `search/voice.py`, `app.py` | ✅ in `main` |
+| Benchmark: 110 labelled queries, Hit@5, MRR, Precision@5 | `scripts/bench.py`, `scripts/bench_cases.py` | ✅ in `main` |
 
 Every source returns a list of `Item`s (see below), so each feature can be
 built and tested on its own before search and the interface are ready.
