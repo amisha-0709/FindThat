@@ -1,0 +1,21 @@
+[browser]
+# Privacy: Streamlit would otherwise send anonymous usage statistics.
+gatherUsageStats = false
+
+[client]
+# No "Deploy" button: FindThat runs on this computer only.
+toolbarMode = "minimal"
+
+[server]
+# Only this computer can open the app.
+address = "localhost"
+port = 8501
+maxUploadSize = 50
+
+[theme]
+base = "light"
+primaryColor = "#6E56CF"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F6F5FA"
+textColor = "#1A1523"
+font = "sans serif"
