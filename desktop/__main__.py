@@ -7,6 +7,7 @@ to change them. Starting it a second time shows the running one.
 
 from __future__ import annotations
 
+import faulthandler
 import getpass
 import hashlib
 import os
@@ -33,7 +34,7 @@ def _setup_process() -> None:
 def main(argv: list[str] | None = None) -> int:
     _setup_process()
 
-    from PySide6.QtCore import QObject, Qt, Signal
+    from PySide6.QtCore import QObject, Qt, QTimer, Signal
     from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
@@ -151,7 +152,20 @@ def main(argv: list[str] | None = None) -> int:
             window.library.close()
 
     app.aboutToQuit.connect(shut_down)
-    return app.exec()
+
+    # If the interface stops responding for 15 s, write where every thread is
+    # stuck to the console or data/desktop.log.
+    def still_alive() -> None:
+        faulthandler.dump_traceback_later(15, file=sys.stderr)
+
+    heartbeat = QTimer(interval=5000)
+    heartbeat.timeout.connect(still_alive)
+    heartbeat.start()
+    still_alive()
+    try:
+        return app.exec()
+    finally:
+        faulthandler.cancel_dump_traceback_later()
 
 
 if __name__ == "__main__":

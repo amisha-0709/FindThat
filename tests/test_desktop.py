@@ -11,9 +11,10 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 
+from PIL import Image  # noqa: E402
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
 from app_support import load_demo  # noqa: E402
 from desktop.commands import Command, could_become_command, parse_command  # noqa: E402
@@ -208,6 +209,12 @@ def test_escape_and_hiding_turn_the_microphone_off(window):
     assert not window.recorder.recording
 
 
+def test_close_button_hides_the_window(window):
+    close = next(b for b in window.findChildren(QPushButton) if b.text() == "✕")
+    QTest.mouseClick(close, Qt.MouseButton.LeftButton)
+    assert not window.isVisible()
+
+
 def test_cancelled_transcription_is_ignored(window):
     pending = []
     window.run = lambda work, done: pending.append((work, done))
@@ -290,3 +297,25 @@ def test_search_runs_off_the_interface_thread(qapp, library):
             break
         QTest.qWait(20)
     assert win.results
+
+
+@pytest.mark.parametrize("ext", ["png", "jpg", "webp"])
+def test_screenshot_results_show_the_picture(window, library, tmp_path, ext):
+    path = tmp_path / f"shot.{ext}"
+    Image.new("RGB", (1200, 3000), (110, 60, 180)).save(path)
+    library.engine.index([Item(id="shot_1", source_type="screenshot", title="zebra board",
+                               content="zebra", original_reference=str(path))])
+    window.heard("zebra screenshot")
+    shown = window.picture.pixmap()
+    assert not window.picture.isHidden() and 0 < shown.height() <= 260
+    assert not window.list.item(0).icon().isNull()
+
+
+def test_no_picture_for_other_results_or_missing_files(window, library, tmp_path):
+    library.engine.index([Item(id="shot_2", source_type="screenshot", title="okapi board",
+                               content="okapi", original_reference=str(tmp_path / "gone.png"))])
+    window.heard("okapi screenshot")
+    assert window.results and window.picture.isHidden()
+    window.set_source(None)
+    window.heard(QUERY)
+    assert window.picture.isHidden()
