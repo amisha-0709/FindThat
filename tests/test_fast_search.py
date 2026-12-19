@@ -245,11 +245,53 @@ def test_transcribe_reads_from_memory_and_tidies_the_text():
     class FakeModel:
         def transcribe(self, audio, **kw):
             self.audio, self.kw = audio, kw
-            seg = type("S", (), {"text": "  the hackathon page "})
-            return iter([seg, type("S", (), {"text": "from last week. "})]), None
+            said = [(0.0, "  the hackathon page "), (2.0, "from last week. "),
+                    (voice.MAX_SECONDS + 1, "and much later")]
+            return iter([type("S", (), {"start": at, "text": text}) for at, text in said]), None
 
     m = FakeModel()
     assert voice.transcribe(b"wav-bytes", model=m) == "the hackathon page from last week"
     assert m.audio.read() == b"wav-bytes"  # a BytesIO: never written to disk
-    assert m.kw["vad_filter"] is True
+    assert m.kw["vad_filter"] is True and "clip_timestamps" not in m.kw
     assert voice.transcribe(b"", model=m) == ""
+
+
+def test_desktop_transcribes_with_the_shared_model(monkeypatch):
+    import numpy as np
+
+    from desktop.voice import SAMPLE_RATE, Transcriber
+    from search import voice
+
+    class FakeModel:
+        def transcribe(self, audio, **kw):
+            self.audio, self.kw = audio, kw
+            return iter([type("S", (), {"text": " open the second one.", "start": 0.0})]), None
+
+    m = FakeModel()
+    monkeypatch.setattr(voice, "_model", lambda: m)
+    monkeypatch.delenv("FINDTHAT_VOICE_LANGUAGE", raising=False)
+    samples = np.zeros(SAMPLE_RATE, dtype=np.float32)
+
+    assert Transcriber().transcribe(samples) == "open the second one"
+    assert m.audio is samples  # straight from memory
+    assert m.kw["language"] == "en"
+
+    monkeypatch.setenv("FINDTHAT_VOICE_LANGUAGE", "hi")
+    Transcriber().transcribe(samples)
+    assert m.kw["language"] == "hi"
+
+
+def test_desktop_reports_a_model_that_cannot_load(monkeypatch):
+    import numpy as np
+    import pytest
+
+    from desktop.voice import SAMPLE_RATE, Transcriber, VoiceError
+    from search import voice
+
+    def fail():
+        raise OSError("offline")
+
+    monkeypatch.setattr(voice, "_model", fail)
+    monkeypatch.setenv("FINDTHAT_WHISPER_MODEL", "tiny")
+    with pytest.raises(VoiceError, match="'tiny'.*offline"):
+        Transcriber().transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32))

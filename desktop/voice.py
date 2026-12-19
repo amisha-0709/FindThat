@@ -1,19 +1,20 @@
 """Push-to-talk: record from the microphone and transcribe on this computer.
 
-Audio is held in memory only and never leaves the machine. The speech model
-(faster-whisper) is downloaded once, on first use, and then works offline.
-The microphone is open only between `start()` and `stop()`.
+Audio is held in memory only and never leaves the machine. Transcription is
+`search.voice`, shared with the web page: its model is downloaded once, on
+first use, and then works offline. The microphone is open only between
+`start()` and `stop()`.
 """
 
 from __future__ import annotations
 
-import os
 import threading
 
 import numpy as np
 
+from search import voice
+
 SAMPLE_RATE = 16_000
-MODEL_NAME = os.getenv("FINDTHAT_WHISPER_MODEL", "base.en")
 MAX_SECONDS = 20.0
 SILENCE_SECONDS = 1.5   # quiet this long after speech ends the recording
 NO_SPEECH_SECONDS = 6.0  # nothing said at all: give up
@@ -91,32 +92,20 @@ class Recorder:
 
 
 class Transcriber:
-    def __init__(self, model_name: str = MODEL_NAME) -> None:
-        self.model_name = model_name
-        self._model = None
-        self._lock = threading.Lock()
+    """The shared transcriber, for samples from the Recorder."""
 
     @property
     def loaded(self) -> bool:
-        return self._model is not None
-
-    def _load(self):
-        if self._model is None:
-            os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
-            try:
-                from faster_whisper import WhisperModel
-
-                self._model = WhisperModel(self.model_name, device="cpu", compute_type="int8")
-            except Exception as exc:
-                raise VoiceError(f"Couldn't load the speech model '{self.model_name}'. The first "
-                                 f"use needs internet to download it. ({exc})") from exc
-        return self._model
+        return voice.loaded()
 
     def transcribe(self, audio: np.ndarray) -> str:
         """Speech to text; empty when nothing was said."""
         if len(audio) < SAMPLE_RATE // 4:
             return ""
-        with self._lock:
-            segments, _ = self._load().transcribe(audio, language="en", beam_size=1,
-                                                  vad_filter=True)
-            return " ".join(s.text.strip() for s in segments).strip()
+        try:
+            voice.load_model()
+        except Exception as exc:
+            raise VoiceError(f"Couldn't load the speech model '{voice.model_name()}'. The first "
+                             f"use needs internet to download it. ({exc})") from exc
+        # Spoken commands are English, so that is the default here.
+        return voice.transcribe(audio, language="en")
