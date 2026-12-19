@@ -20,6 +20,8 @@ def test_yesterday_today_and_days_ago():
     assert parse("react tutorial yesterday", NOW).until == datetime(2026, 12, 19)
     today = parse("notes from today", NOW)
     assert (today.since, today.until) == (datetime(2026, 12, 19), datetime(2026, 12, 20))
+    before = parse("the pdf from the day before yesterday", NOW)
+    assert (before.since, before.until) == (datetime(2026, 12, 17), datetime(2026, 12, 18))
     three = parse("screenshots from 3 days ago", NOW)
     assert three.since == datetime(2026, 12, 16) and three.until == datetime(2026, 12, 17)
 

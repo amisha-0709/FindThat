@@ -108,10 +108,10 @@ def _time_rules(now: datetime) -> list[tuple[re.Pattern[str], callable]]:
     return [
         (re.compile(r"\btoday\b|\bthis morning\b|\bearlier today\b|\btonight\b"),
          lambda m: (today, today + timedelta(days=1))),
-        (re.compile(r"\byesterday\b|\blast night\b"),
-         lambda m: (today - timedelta(days=1), today)),
         (re.compile(r"\bday before yesterday\b"),
          lambda m: (today - timedelta(days=2), today - timedelta(days=1))),
+        (re.compile(r"\byesterday\b|\blast night\b"),
+         lambda m: (today - timedelta(days=1), today)),
         (re.compile(rf"\b(?:in the )?(?:last|past) (?:a )?{num}? ?(?:of )?days?\b"),
          lambda m: (today - timedelta(days=n_of(m.group(1) or "1")), now + timedelta(seconds=1))),
         (re.compile(rf"\b{num} days? ago\b"),
