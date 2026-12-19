@@ -27,7 +27,7 @@ Shared parts:
 | Common item schema | `storage/models.py` | ✅ in `main` |
 | Storage (SQLite + ChromaDB) | `storage/database.py`, `storage/vector_store.py` | ✅ in review |
 | Embeddings, hybrid search and ranking | `search/` | ✅ in review |
-| Streamlit interface | `app.py` | to do |
+| Local app (Streamlit) and launchers | `app.py`, `app_support.py`, `run.*` | ✅ in review |
 
 Every source returns a list of `Item`s (see below), so each feature can be
 built and tested on its own before search and the interface are ready.
@@ -50,6 +50,36 @@ their own from `requirements.txt`. If you add a package, add it to
 `requirements.txt` in the same pull request.
 
 Run the tests with `pytest`.
+
+## Running FindThat
+
+FindThat runs on your own computer; there is nothing to deploy. Double-click
+the launcher for your system:
+
+| System | Launcher |
+|---|---|
+| Windows | `run.bat` |
+| macOS | `run.command` (the first time: right-click › Open) |
+| Linux | `./run.sh` |
+
+The first start creates `.venv` and installs the requirements (a few minutes,
+plus about 90 MB for the search model). After that it opens the app in your
+browser at `http://localhost:8501`, reachable from this computer only.
+Developers can also run `streamlit run app.py` inside their own venv.
+
+In the app:
+
+- **Load sample data** (shown while the index is empty) for a quick demo.
+- **Sidebar › Add to your memory**: upload Chrome exports, PDFs, DOCX, TXT or
+  screenshots. Screenshots are read with local OCR unless you tick the Gemini box.
+- **Sidebar › Watch folders**: index new files in the folders you choose,
+  every 10 seconds, while the app runs.
+- **Sidebar › Privacy**: patterns that are never indexed, and a button that
+  deletes the whole index.
+- Each result shows a preview, source and date, why it matched, **Open** (the
+  web page or the file in its default app) and **Remove** (from the index only).
+
+Streamlit's usage statistics are turned off in `.streamlit/config.toml`.
 
 ## Importing Chrome history and bookmarks
 
