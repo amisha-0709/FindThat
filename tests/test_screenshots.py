@@ -1,3 +1,4 @@
+import itertools
 import os
 from datetime import datetime
 
@@ -36,7 +37,9 @@ def never_called(png):
 
 @pytest.fixture(autouse=True)
 def no_real_key(monkeypatch):
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    for name in list(os.environ):
+        if name.startswith("GEMINI_API_KEY"):
+            monkeypatch.delenv(name)
 
 
 def test_without_consent_nothing_goes_to_vision(tmp_path, monkeypatch):
@@ -178,3 +181,76 @@ def test_local_ocr_reads_tall_screenshot_once_per_line(tmp_path):
     lines = process_screenshots([path]).items[0].content.splitlines()
     assert [line.split()[-1] for line in lines] == [str(n) for n in range(11, 20)]
     assert all("Meeting" in line for line in lines)
+
+
+class ApiError(Exception):
+    def __init__(self, code, message=""):
+        super().__init__(message)
+        self.code = code
+
+
+def fake_gemini(monkeypatch, failures=()):
+    """Replace the real client; returns the list of keys tried, in order."""
+    tried = []
+    failures = dict(failures)
+
+    def build(key):
+        def analyze(png):
+            tried.append(key)
+            if key in failures:
+                raise failures[key]
+            return fake_vision(png)
+
+        return analyze
+
+    monkeypatch.setattr(screenshots, "gemini_analyzer", build)
+    monkeypatch.setattr(screenshots, "_turn", itertools.count())
+    return tried
+
+
+def two_images(tmp_path):
+    return [make_image(tmp_path / "a.png"), make_image(tmp_path / "b.png", (0, 0, 0))]
+
+
+def test_key_slots_in_number_order_without_blanks(monkeypatch):
+    for name, value in [("_10", "ten"), ("_2", " two "), ("_1", ""), ("_3", "two"), ("", "plain")]:
+        monkeypatch.setenv(f"GEMINI_API_KEY{name}", value)
+    assert screenshots.gemini_api_keys() == ["plain", "two", "ten"]
+
+
+def test_keys_are_used_in_turn_across_batches(tmp_path, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY_1", "one")
+    monkeypatch.setenv("GEMINI_API_KEY_2", "two")
+    tried = fake_gemini(monkeypatch)
+    process_screenshots(two_images(tmp_path), consent=True, ocr=fake_ocr)
+    process_screenshots(two_images(tmp_path)[:1], consent=True, ocr=fake_ocr)
+    assert tried == ["one", "two", "one"]
+
+
+@pytest.mark.parametrize(
+    "error", [ApiError(429), ApiError(403), ApiError(503), ApiError(400, "API key not valid")]
+)
+def test_next_key_is_tried_when_one_is_refused(tmp_path, monkeypatch, error):
+    monkeypatch.setenv("GEMINI_API_KEY_1", "one")
+    monkeypatch.setenv("GEMINI_API_KEY_2", "two")
+    tried = fake_gemini(monkeypatch, {"one": error})
+    result = process_screenshots(two_images(tmp_path)[:1], consent=True, ocr=fake_ocr)
+    assert tried == ["one", "two"]
+    assert result.items[0].title == "Linear" and not result.warnings
+
+
+@pytest.mark.parametrize(
+    "failures, expected",
+    [
+        ({"one": ApiError(429), "two": ApiError(429)}, ["one", "two"]),
+        ({"one": ApiError(400, "bad image")}, ["one"]),
+        ({"one": ConnectionError("down")}, ["one"]),
+    ],
+)
+def test_falls_back_to_ocr_when_no_key_can_help(tmp_path, monkeypatch, failures, expected):
+    monkeypatch.setenv("GEMINI_API_KEY_1", "one")
+    monkeypatch.setenv("GEMINI_API_KEY_2", "two")
+    tried = fake_gemini(monkeypatch, failures)
+    result = process_screenshots(two_images(tmp_path)[:1], consent=True, ocr=fake_ocr)
+    assert tried == expected
+    assert result.items[0].content == "local text" and result.warnings

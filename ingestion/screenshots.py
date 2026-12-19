@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import itertools
 import json
 import os
 import re
@@ -63,8 +64,8 @@ def process_screenshots(
     seen = set(known_ids)
     if consent is not True:  # "false" or 1 must not count as consent
         vision = None
-    elif vision is None and os.environ.get("GEMINI_API_KEY"):
-        vision = gemini_analyzer(os.environ["GEMINI_API_KEY"])
+    elif vision is None and (keys := gemini_api_keys()):
+        vision = rotating_analyzer(keys)
     ocr = ocr or local_ocr
 
     for path in map(Path, paths):
@@ -264,6 +265,48 @@ def _read(image: Image.Image) -> Any:
     return _ocr_engine(np.asarray(image)[:, :, ::-1])
 
 
+def gemini_api_keys() -> list[str]:
+    """GEMINI_API_KEY, then GEMINI_API_KEY_1, _2, ... in number order, without blanks."""
+    numbered = []
+    for name, value in os.environ.items():
+        match = re.fullmatch(r"GEMINI_API_KEY_(\d+)", name)
+        if match:
+            numbered.append((int(match[1]), value))
+    values = [os.environ.get("GEMINI_API_KEY", ""), *(value for _, value in sorted(numbered))]
+    return list(dict.fromkeys(v.strip() for v in values if v.strip()))
+
+
+# Counts requests across batches, so each one starts on the next key.
+_turn = itertools.count()
+
+
+def rotating_analyzer(keys: list[str]) -> VisionAnalyzer:
+    """Use the keys in turn, moving on when one is refused or the model is busy."""
+    analyzers = [gemini_analyzer(key) for key in keys]
+
+    def analyze(png: bytes) -> dict:
+        start = next(_turn)
+        for attempt in range(len(analyzers)):
+            try:
+                return analyzers[(start + attempt) % len(analyzers)](png)
+            except Exception as exc:
+                if attempt == len(analyzers) - 1 or not _worth_another_key(exc):
+                    raise
+
+    return analyze
+
+
+def _worth_another_key(exc: Exception) -> bool:
+    """True if another key might succeed. Gemini reports a bad key as a 400."""
+    code = getattr(exc, "code", None)
+    # 503 is "model is experiencing high demand", which another attempt can get past.
+    return code in (401, 403, 429, 503) or (code == 400 and "API key" in str(exc))
+
+
+# Replies have taken up to 70 seconds; this stops a stuck call from hanging a batch.
+_TIMEOUT_MS = 120_000
+
+
 def gemini_analyzer(api_key: str, model: str | None = None) -> VisionAnalyzer:
     model = model or os.environ.get("GEMINI_MODEL") or DEFAULT_MODEL
 
@@ -271,7 +314,9 @@ def gemini_analyzer(api_key: str, model: str | None = None) -> VisionAnalyzer:
         from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=api_key)
+        client = genai.Client(
+            api_key=api_key, http_options=types.HttpOptions(timeout=_TIMEOUT_MS)
+        )
         response = client.models.generate_content(
             model=model,
             contents=[types.Part.from_bytes(data=png, mime_type="image/png"), PROMPT],

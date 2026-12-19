@@ -42,7 +42,7 @@ cd FindThat
 python -m venv .venv
 source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env           # then add your GEMINI_API_KEY (optional)
+cp .env.example .env           # then add your Gemini keys (optional)
 ```
 
 The virtual environment (`.venv/`) is not committed: every teammate creates
