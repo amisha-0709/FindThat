@@ -25,8 +25,8 @@ Shared parts:
 | Part | Folder | Status |
 |---|---|---|
 | Common item schema | `storage/models.py` | ✅ in `main` |
-| Storage (SQLite + ChromaDB) | `storage/` | to do |
-| Hybrid search and ranking | `search/` | to do |
+| Storage (SQLite + ChromaDB) | `storage/database.py`, `storage/vector_store.py` | ✅ in review |
+| Embeddings, hybrid search and ranking | `search/` | ✅ in review |
 | Streamlit interface | `app.py` | to do |
 
 Every source returns a list of `Item`s (see below), so each feature can be
@@ -76,6 +76,57 @@ its item instead of duplicating it.
 Chrome's history API gives titles, addresses, visit counts and visit times,
 not page contents or screenshots, so history is searchable by those.
 `demo_data/` holds small sample exports for demos and tests.
+
+## Search
+
+Every source goes through one pipeline, `SearchEngine.index(items)`: it drops
+items that match your privacy exclusions or have no text, de-duplicates by id
+(re-importing updates an item instead of copying it), stores the item in SQLite
+and its vector in ChromaDB, all under `data/` on your machine.
+
+```python
+from search.retrieval import SearchEngine
+from ingestion.chrome_import import parse_chrome_file
+
+engine = SearchEngine("data")
+engine.index(parse_chrome_file(open("demo_data/sample_history_export.json", "rb").read()))
+response = engine.search("hackathon prize I saw last week")
+for hit in response.results:
+    print(hit.score, hit.strength, hit.item.title, hit.reasons)
+```
+
+Or from the command line, before the app exists:
+
+```bash
+python -m search.retrieval --import demo_data/*.json
+python -m search.retrieval "that job posting needing LangGraph"
+```
+
+How a query is answered:
+
+1. **Understand it** (`search/query_parser.py`, offline rules): dates such as
+   "yesterday", "last week" or "3 days ago"; source words ("screenshot", "PDF",
+   "bookmarked") become filters, vaguer ones ("website", "visited") only nudge
+   the ranking; colours; keywords.
+2. **Find candidates**: the 200 nearest items by meaning, plus every item that
+   contains a keyword.
+3. **Rank** (`search/ranking.py`) with the spec's weights: meaning 55%,
+   keywords 25% (rare words count more), time 15%, colours and source hints 5%.
+   If nothing falls in the remembered dates, the date filter is relaxed and
+   reported instead of returning nothing.
+4. **Explain**: each result has reasons ("Mentions hackathon, prize",
+   "Seen 2 days ago, matching “last week”") and a strength label. A document
+   appears once, with its best-matching section.
+
+Embeddings come from the local `all-MiniLM-L6-v2` model (about 90 MB,
+downloaded on first use, then offline). If it can't be loaded, a weaker
+built-in hashing embedder keeps search working; tests use it on purpose
+(`FINDTHAT_EMBEDDER=hash`).
+
+`engine.index` and `engine.remove` fit the background watcher's
+`on_index`/`on_remove` callbacks, and are safe to call from its thread while
+the app searches. `engine.set_exclusions(["*bank*", "medical"])` removes
+matching items and keeps them out from then on.
 
 ## The common item format
 
