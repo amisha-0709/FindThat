@@ -15,8 +15,8 @@ Hackathon MVP, built feature by feature, one pull request per feature.
 
 | Data source | How | Owner | Folder | Status |
 |---|---|---|---|---|
-| Bookmarks and history | Chrome API | Amisha | `extension/`, `ingestion/history.py`, `ingestion/bookmarks.py`, `ingestion/chrome_import.py` | ✅ in review |
-| Screenshots | OCR + vision | Manish | `ingestion/screenshots.py` | to do |
+| Bookmarks and history | Chrome API | Amisha | `extension/`, `ingestion/history.py`, `ingestion/bookmarks.py`, `ingestion/chrome_import.py` | ✅ done |
+| Screenshots | OCR + vision | Manish | `ingestion/screenshots.py` | ✅ in `main` |
 | Files (PDF, DOCX, TXT) | Text extraction | Justin | `ingestion/documents.py` | to do |
 
 Shared parts:

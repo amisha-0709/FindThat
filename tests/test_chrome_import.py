@@ -114,3 +114,77 @@ def test_parse_chrome_file_combined_export():
 def test_parse_chrome_file_rejects_other_files(data):
     with pytest.raises(UnrecognisedExport):
         parse_chrome_file(data)
+
+
+# --- Hardening: credentials in URLs, damaged files, the preview command ---
+
+from ingestion.browser import clean_url  # noqa: E402
+from ingestion.chrome_import import main as preview_main  # noqa: E402
+from ingestion.history import parse_history  # noqa: E402
+
+
+def test_clean_url_drops_credentials_and_keeps_ordinary_params():
+    url = "https://bob:hunter2@Host.example:8443/p?token=SECRET123&q=rust&api_key=K#access_token=T"
+    assert clean_url(url) == "https://host.example:8443/p?q=rust"
+    assert clean_url("https://www.youtube.com/watch?v=abc#t=30") == "https://www.youtube.com/watch?v=abc#t=30"
+    assert clean_url("https://docs.example/guide#installation") == "https://docs.example/guide#installation"
+
+
+def test_history_never_indexes_url_secrets():
+    item = parse_history({"history": [{
+        "url": "https://bob:hunter2@host.example/p?token=SECRET123", "title": ""}]})[0]
+    stored = json.dumps(item.to_dict())
+    assert "hunter2" not in stored and "SECRET123" not in stored and "bob" not in stored
+    assert item.title == "host.example"
+    assert item.tags == ["host.example"]
+
+
+def test_bookmarks_never_index_url_secrets():
+    native = {"roots": {"bookmark_bar": {"type": "folder", "name": "Bar", "children": [
+        {"type": "url", "name": "Admin", "url": "https://u:pw@admin.example/?sig=XYZ"}]}}}
+    item = parse_chrome_file(native)[0]
+    stored = json.dumps(item.to_dict())
+    assert "pw@" not in stored and "XYZ" not in stored
+    assert item.original_reference == "https://admin.example/"
+
+
+def test_damaged_entries_are_skipped_not_fatal():
+    data = {"history": [
+        "oops", None, {"url": "https://ok.example/", "visitCount": "x", "lastVisitTime": [1]},
+        {"url": "https://ok2.example/", "visitCount": -3, "title": 5},
+    ]}
+    items = parse_chrome_file(data)
+    assert sorted(i.original_reference for i in items) == ["https://ok.example/", "https://ok2.example/"]
+    assert all("Visited 1 time " in i.description for i in items)
+
+
+@pytest.mark.parametrize("data", [
+    {"roots": "broken"},
+    {"roots": {"bar": {"children": ["x", {"type": "url", "url": 7}]}}},
+    {"bookmarks": "not a list"},
+    [{"visitCount": 1, "url": None}],
+])
+def test_damaged_files_never_raise_anything_but_unrecognised(data):
+    try:
+        parse_chrome_file(data)
+    except UnrecognisedExport:
+        pass
+
+
+def test_preview_survives_a_narrow_console_encoding(tmp_path, monkeypatch, capsys):
+    import io
+    import sys
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252"))
+    assert preview_main([str(DEMO / "sample_history_export.json")]) == 0
+    sys.stdout.flush()
+    assert b"8 items" in raw.getvalue()
+
+
+def test_preview_reports_missing_and_bad_files(tmp_path, capsys):
+    bad = tmp_path / "bad.json"
+    bad.write_text("not json")
+    assert preview_main([str(tmp_path / "missing.json"), str(bad)]) == 1
+    err = capsys.readouterr().err
+    assert "missing.json" in err and "bad.json: not a JSON file" in err
+    assert "Traceback" not in err

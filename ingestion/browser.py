@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from datetime import datetime, timedelta, timezone
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qsl, unquote, urlencode, urlparse, urlunparse
 
 SKIP_SCHEMES = ("chrome:", "chrome-extension:", "about:", "edge:", "file:", "javascript:", "data:")
 
@@ -22,6 +22,40 @@ def load_json(data: bytes | str | dict | list):
     return json.loads(data)
 
 
+# Query or fragment parameters whose values are credentials, not words worth searching.
+_SECRET_PARAM = re.compile(
+    r"(token|secret|password|passwd|pwd|auth|key|sig|signature|session|sid|code|credential|otp)",
+    re.IGNORECASE,
+)
+
+
+def _drop_secret_params(part: str) -> str:
+    if "=" not in part:
+        return part  # a plain anchor such as #installation
+    pairs = parse_qsl(part, keep_blank_values=True)
+    return urlencode([(k, v) for k, v in pairs if not _SECRET_PARAM.search(k)])
+
+
+def clean_url(url: str) -> str:
+    """Remove credentials from a URL before it is stored or indexed.
+
+    Drops any user:password@ part and query/fragment parameters that look like
+    tokens or keys. Ordinary parameters (?v=..., ?q=...) are kept so links still open.
+    """
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname or ""
+        port = parsed.port
+    except ValueError:  # e.g. a malformed port
+        return url
+    netloc = f"{host}:{port}" if port else host
+    return urlunparse(parsed._replace(
+        netloc=netloc,
+        query=_drop_secret_params(parsed.query),
+        fragment=_drop_secret_params(parsed.fragment),
+    ))
+
+
 def stable_id(prefix: str, url: str) -> str:
     """Re-importing the same URL updates the existing item instead of duplicating it."""
     return f"{prefix}_{hashlib.sha1(url.encode()).hexdigest()[:16]}"
@@ -32,7 +66,10 @@ def indexable(url: str) -> bool:
 
 
 def domain_of(url: str) -> str:
-    host = urlparse(url).netloc.lower()
+    try:
+        host = urlparse(url).hostname or ""
+    except ValueError:
+        host = ""
     return host[4:] if host.startswith("www.") else host
 
 
@@ -49,7 +86,7 @@ def from_millis(ms: float | int | None) -> datetime | None:
         return None
     try:
         return datetime.fromtimestamp(float(ms) / 1000)
-    except (OverflowError, OSError, ValueError):
+    except (OverflowError, OSError, ValueError, TypeError):
         return None
 
 
@@ -59,5 +96,5 @@ def from_webkit(value: str | int | None) -> datetime | None:
     try:
         utc = _WEBKIT_EPOCH + timedelta(microseconds=int(value))
         return utc.astimezone().replace(tzinfo=None)  # to naive local time
-    except (OverflowError, ValueError, OSError):
+    except (OverflowError, ValueError, OSError, TypeError):
         return None
