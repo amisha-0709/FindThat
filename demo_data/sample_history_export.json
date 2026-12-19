@@ -1,0 +1,61 @@
+{
+  "type": "findthat-export",
+  "version": 1,
+  "exported_at": "2026-12-19T10:05:00Z",
+  "history": [
+    {
+      "url": "https://langchain-ai.github.io/langgraph/",
+      "title": "LangGraph — agent orchestration framework",
+      "lastVisitTime": 1797282600000,
+      "visitCount": 6
+    },
+    {
+      "url": "https://jobs.example-acmelabs.com/careers/ai-engineering-intern",
+      "title": "AI Engineering Intern (Python, LangGraph, n8n) — Acme Labs Careers",
+      "lastVisitTime": 1797100920000,
+      "visitCount": 2
+    },
+    {
+      "url": "https://devfolio.example.com/hackathons/build-for-bharat",
+      "title": "Build for Bharat Hackathon — ₹50,000 prize pool",
+      "lastVisitTime": 1797411900000,
+      "visitCount": 3
+    },
+    {
+      "url": "https://linear.app/features",
+      "title": "Linear – Plan and build products",
+      "lastVisitTime": 1797592800000,
+      "visitCount": 1
+    },
+    {
+      "url": "https://www.sbert.net/docs/quickstart.html",
+      "title": "Quickstart — Sentence Transformers documentation",
+      "lastVisitTime": 1797521580000,
+      "visitCount": 4
+    },
+    {
+      "url": "https://docs.trychroma.com/docs/overview/getting-started",
+      "title": "Getting started — Chroma Docs",
+      "lastVisitTime": 1797522600000,
+      "visitCount": 2
+    },
+    {
+      "url": "https://developer.chrome.com/docs/extensions/reference/api/history",
+      "title": "chrome.history — Chrome for Developers",
+      "lastVisitTime": 1797674520000,
+      "visitCount": 5
+    },
+    {
+      "url": "https://scikit-learn.org/stable/auto_examples/linear_model/plot_ols.html",
+      "title": "Linear Regression Example — scikit-learn",
+      "lastVisitTime": 1796933700000,
+      "visitCount": 1
+    },
+    {
+      "url": "chrome://settings/",
+      "title": "Settings",
+      "lastVisitTime": 1797674400000,
+      "visitCount": 1
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "FindThat — Import history and bookmarks",
+  "short_name": "FindThat",
+  "version": "0.1.0",
+  "description": "Exports your Chrome history and bookmarks to a JSON file that FindThat indexes on your computer.",
+  "action": {
+    "default_title": "FindThat",
+    "default_popup": "popup.html"
+  },
+  "permissions": ["downloads"],
+  "optional_permissions": ["history", "bookmarks"]
+}

@@ -14,7 +14,7 @@ Hackathon MVP, built feature by feature, one pull request per feature:
 | Feature | Folder | Status |
 |---|---|---|
 | Common item schema | `storage/models.py` | ✅ in `main` |
-| Chrome history and bookmarks | `extension/`, `ingestion/history.py`, `ingestion/bookmarks.py` | in progress |
+| Chrome history and bookmarks | `extension/`, `ingestion/history.py`, `ingestion/bookmarks.py`, `ingestion/chrome_import.py` | ✅ |
 | Screenshot intelligence | `ingestion/screenshots.py` | to do |
 | Document ingestion (PDF, DOCX, TXT) | `ingestion/documents.py` | to do |
 | Storage (SQLite + ChromaDB) | `storage/` | to do |
@@ -37,6 +37,34 @@ cp .env.example .env           # then add your GEMINI_API_KEY (optional)
 The virtual environment (`.venv/`) is not committed: every teammate creates
 their own from `requirements.txt`. If you add a package, add it to
 `requirements.txt` in the same pull request.
+
+Run the tests with `pytest`.
+
+## Importing Chrome history and bookmarks
+
+1. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**
+   and choose the `extension/` folder.
+2. Click the FindThat icon and choose **Import browsing history** (pick 7, 30
+   or 90 days) or **Import bookmarks**. Chrome asks for permission the first
+   time; the extension can't read either before you allow it.
+3. The extension saves `findthat-export-history-<date>.json` or
+   `findthat-export-bookmarks-<date>.json` to your Downloads folder.
+
+Preview what FindThat will index from a file:
+
+```bash
+python -m ingestion.chrome_import demo_data/sample_history_export.json
+```
+
+For the app and search code, `parse_chrome_file(file_bytes)` in
+`ingestion/chrome_import.py` turns any of these files into a list of `Item`s.
+It also accepts Chrome's own `Bookmarks` file from the profile folder, for
+people who would rather not install the extension. Re-importing a URL updates
+its item instead of duplicating it.
+
+Chrome's history API gives titles, addresses, visit counts and visit times,
+not page contents or screenshots, so history is searchable by those.
+`demo_data/` holds small sample exports for demos and tests.
 
 ## The common item format
 
