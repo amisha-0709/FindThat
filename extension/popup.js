@@ -18,8 +18,9 @@ function busy(on) {
 }
 
 // Ask for the permission only when the user clicks: no access before that.
-async function ensurePermission(permission) {
-  if (await chrome.permissions.contains({ permissions: [permission] })) return true;
+// request() must run directly in the click's user gesture, so nothing is
+// awaited before it; it resolves true without a prompt if already granted.
+function ensurePermission(permission) {
   return chrome.permissions.request({ permissions: [permission] });
 }
 
@@ -60,11 +61,17 @@ async function saveExport(kind, entries) {
     exported_at: new Date().toISOString(),
     [kind]: entries,
   };
-  // A data: URL survives the popup closing, unlike a blob: URL.
-  const json = JSON.stringify(payload);
-  const url = "data:application/json;charset=utf-8," + encodeURIComponent(json);
+  // A blob: URL has no size limit, unlike a data: URL (about 2 MB in Chrome).
+  // It stays valid while the popup is open; the download has started by the
+  // time download() resolves, so it is revoked only after that.
+  const blob = new Blob([JSON.stringify(payload)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
   const date = new Date().toISOString().slice(0, 10);
-  await chrome.downloads.download({ url, filename: `findthat-export-${kind}-${date}.json`, saveAs: false });
+  try {
+    await chrome.downloads.download({ url, filename: `findthat-export-${kind}-${date}.json`, saveAs: false });
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
 }
 
 async function run(kind) {
