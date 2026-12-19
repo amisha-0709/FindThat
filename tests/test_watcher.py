@@ -206,7 +206,7 @@ def test_screenshots_stay_local_unless_the_user_opted_in(setup, monkeypatch):
 
     class Result:
         def __init__(self, items, errors):
-            self.items, self.errors = items, errors
+            self.items, self.errors, self.warnings = items, errors, {}
 
     def process_screenshots(paths, *, consent=False):
         [path] = paths
@@ -252,3 +252,79 @@ def test_deleting_one_copy_keeps_an_identical_copy_searchable(setup):
     (folder / "a" / "shot.png").unlink()
     w.scan()
     assert index.items == {}
+
+
+def test_screenshot_fallback_warnings_are_reported(setup, monkeypatch):
+    import sys
+    import types
+
+    fake = types.ModuleType("ingestion.screenshots")
+    fake.SUPPORTED_SUFFIXES = {".png"}
+
+    class Result:
+        items = [Item(source_type="screenshot", title="s", content="text", id="shot_w")]
+        errors = {}
+        warnings = {"x": "vision failed, used local OCR"}
+
+    fake.process_screenshots = lambda paths, consent=False: Result()
+    monkeypatch.setitem(sys.modules, "ingestion.screenshots", fake)
+    folder, index, make = setup
+    (folder / "s.png").write_bytes(b"png")
+    report = make().scan()
+    assert list(report.warnings.values()) == ["vision failed, used local OCR"]
+    assert index.contents() == ["text"]
+
+
+def test_suggested_folders_only_lists_existing_ones(tmp_path, monkeypatch):
+    from ingestion.watcher import suggested_folders
+
+    monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path)
+    (tmp_path / "Downloads").mkdir()
+    (tmp_path / "Pictures" / "Screenshots").mkdir(parents=True)
+    assert suggested_folders() == [tmp_path / "Downloads", tmp_path / "Pictures" / "Screenshots"]
+
+
+def test_real_modules_work_together(tmp_path):
+    """Documents, a Chrome export and a screenshot in one watched folder."""
+    import shutil
+    from pathlib import Path
+
+    from PIL import Image
+
+    repo = Path(__file__).resolve().parent.parent
+    folder = tmp_path / "Downloads"
+    shutil.copytree(repo / "demo_data" / "documents", folder)
+    shutil.copy(repo / "demo_data" / "sample_history_export.json",
+                folder / "findthat-export-history-2026-12-19 (1).json")
+    Image.new("RGB", (64, 64), (110, 60, 200)).save(folder / "purple.png")
+    index = FakeIndex()
+    w = Watcher([folder], index.upsert, index.delete, state_path=None, settle_seconds=0)
+    if not any(h.name == "screenshot" for h in w.handlers):
+        pytest.skip("screenshot module not importable")
+    w.handlers = [h if h.name != "screenshot" else Handler(
+        "screenshot", h.matches,
+        # Same module, with OCR stubbed so the test doesn't need the OCR models.
+        lambda p: __import__("ingestion.screenshots", fromlist=["x"]).process_screenshots(
+            [p], ocr=lambda image: "").items) for h in w.handlers]
+    report = w.scan()
+    assert not report.errors
+    kinds = {it.source_type for it in index.items.values()}
+    assert kinds == {"file", "history", "screenshot"}
+    shot = next(i for i in index.items.values() if i.source_type == "screenshot")
+    assert "purple" in shot.visual_attributes
+
+
+def test_forget_keeps_a_removed_file_out_until_it_changes(setup):
+    folder, index, make = setup
+    path = folder / "private.txt"
+    path.write_text("do not show this")
+    w = make()
+    w.scan()
+    w.forget(path)
+    assert index.items == {}
+    assert not w.scan().changed  # not re-indexed on the next pass
+    assert index.items == {}
+    path.write_text("edited later")
+    bump(path)
+    w.scan()
+    assert index.contents() == ["edited later"]

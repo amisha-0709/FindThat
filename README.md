@@ -151,7 +151,7 @@ every few seconds and indexes what is new, changed or deleted:
 |---|---|
 | PDF, DOCX, TXT, Markdown | `ingestion/documents.py` |
 | `findthat-export*.json` saved by the Chrome extension | `ingestion/chrome_import.py`, so new browsing activity is picked up from Downloads |
-| PNG, JPG, WEBP screenshots | `ingestion/screenshots.py` (`process_screenshots`), once Manish's PR is merged. Local OCR only, unless the user opts in with `Watcher(..., screenshot_consent=True)` |
+| PNG, JPG, WEBP, BMP, GIF screenshots | `ingestion/screenshots.py` (`process_screenshots`). Local OCR only, unless the user opts in with `Watcher(..., screenshot_consent=True)` |
 
 ```python
 from ingestion.watcher import Watcher
@@ -180,3 +180,31 @@ python -m ingestion.watcher ~/Documents ~/Downloads --once
   deleted while it was closed are caught up.
 - It polls instead of using OS file events: no extra package, the same on
   Windows, macOS and Linux.
+- `suggested_folders()` lists the usual places that exist on this machine
+  (Desktop, Downloads, Documents, Pictures/Screenshots) for the app to offer.
+  Nothing is watched until the user picks folders.
+- Each scan returns a `ScanReport`: `indexed`, `updated`, `removed`, `errors`
+  (files not indexed, with the reason) and `warnings` (indexed with a fallback,
+  e.g. a screenshot read by local OCR because the vision call failed).
+
+## How Files and background indexing fit with the other features
+
+```
+ Chrome extension ──► Downloads/findthat-export-*.json ─┐
+ Screenshots folder ──► *.png, *.jpg ...                 ├─► Watcher ──► handler ──► list[Item] ──► on_index ─► storage + search
+ Documents, Downloads ──► *.pdf, *.docx, *.txt, *.md ────┘      │                                      on_remove ◄─┘
+                                                                └─ data/watch_state.json (what's indexed, by file)
+ App upload buttons ──► ingest_upload / process_screenshots / parse_chrome_file ──► list[Item] ──► storage + search
+```
+
+| Feature (owner) | What it gives the watcher | What the watcher does with it |
+|---|---|---|
+| Chrome history and bookmarks (Amisha) | `parse_chrome_file(bytes)`; the extension saves exports to Downloads | Indexes each new export automatically. Ids are per URL, so a newer export updates pages instead of duplicating them. Deleting an export from Downloads keeps the history it imported. |
+| Screenshots (Manish) | `process_screenshots([path], consent=...)` | Indexes new screenshots as they appear. Cloud vision only with the user's consent, else local OCR. Ids come from the image's bytes, so the same screenshot in two folders is one item, and it stays searchable until the last copy is deleted. |
+| Files (Justin) | `ingest_document(path)` | Indexes new and changed documents, replaces the old chunks of a changed file, and removes a deleted file's chunks. |
+| Storage and search (to do) | needs `upsert(items)` and `delete(ids)` | Connect them as `Watcher(folders, on_index=store.upsert, on_remove=store.delete)`. Every source arrives as the same `Item`, so search needs nothing source-specific. |
+| Streamlit app (to do) | asks the user for folders and screenshot consent | Starts `watcher.start()` once (e.g. in `st.cache_resource`), shows `ScanReport` errors and warnings, and calls `watcher.forget(path)` when a user removes a file's result. |
+
+Uploads made in the app go to the same functions, so an uploaded file and a
+watched file produce identical items.
+

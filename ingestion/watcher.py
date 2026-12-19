@@ -75,6 +75,15 @@ DOCUMENT_EXTS = {".pdf", ".docx", ".txt", ".md"}
 CHROME_EXPORT_GLOB = "findthat-export*.json"
 
 
+class Ingested(list):
+    """A handler's items, plus a note when it indexed with a fallback
+    (e.g. a screenshot read by local OCR because the vision call failed)."""
+
+    def __init__(self, items=(), warning: str = ""):
+        super().__init__(items)
+        self.warning = warning
+
+
 @dataclass
 class Handler:
     """Turns one file into items. `matches` decides which files it takes."""
@@ -91,7 +100,8 @@ class ScanReport:
     indexed: list[str] = field(default_factory=list)
     updated: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
-    errors: dict[str, str] = field(default_factory=dict)
+    errors: dict[str, str] = field(default_factory=dict)    # not indexed
+    warnings: dict[str, str] = field(default_factory=dict)  # indexed, with a fallback
     items: int = 0
 
     @property
@@ -103,7 +113,25 @@ class ScanReport:
                  f"{len(self.removed)} removed", f"{self.items} items"]
         if self.errors:
             parts.append(f"{len(self.errors)} skipped")
+        if self.warnings:
+            parts.append(f"{len(self.warnings)} with warnings")
         return ", ".join(parts)
+
+
+def suggested_folders() -> list[Path]:
+    """Folders worth offering the user to watch, if they exist on this machine.
+
+    Nothing is watched until the user picks folders (spec: explicit permission).
+    """
+    home = Path.home()
+    candidates = [
+        home / "Desktop",               # macOS screenshots land here by default
+        home / "Downloads",             # Chrome extension exports, downloaded PDFs
+        home / "Documents",
+        home / "Pictures" / "Screenshots",  # Windows (Win+PrtScn) and many Linux desktops
+        home / "OneDrive" / "Pictures" / "Screenshots",
+    ]
+    return [p for p in candidates if p.is_dir()]
 
 
 def _ingest_document(path: Path) -> list[Item]:
@@ -122,7 +150,7 @@ def _screenshot_ingester(consent: bool) -> Callable[[Path], list[Item]]:
         result = process_screenshots([path], consent=consent)
         if result.errors and not result.items:
             raise ValueError("; ".join(result.errors.values()))
-        return result.items
+        return Ingested(result.items, "; ".join(result.warnings.values()))
     return ingest
 
 
@@ -231,9 +259,13 @@ class Watcher:
         """Drop a file from the index and stop tracking it until it changes."""
         key = str(Path(path).expanduser().resolve())
         with self._lock:
-            entry = self.seen.pop(key, None)
-            if entry:
-                self._remove(entry.get("ids", []))
+            entry = self.seen.get(key)
+            if not entry:
+                return
+            # Keep the file's signature so the next scan doesn't index it again;
+            # with no ids left, it comes back only once the file changes.
+            ids, entry["ids"] = entry.get("ids", []), []
+            self._remove(ids)
             self._save_state()
 
     def _remove(self, ids: Iterable[str]) -> None:
@@ -295,6 +327,8 @@ class Watcher:
                     self.seen[key] = {"sig": sig, "ids": previous.get("ids", []) if previous else [],
                                       "handler": handler.name}
                     continue
+                if getattr(items, "warning", ""):
+                    report.warnings[key] = items.warning
                 new_ids = [it.id for it in items]
                 if items:
                     self.on_index(items)
@@ -377,6 +411,8 @@ def main(argv: list[str]) -> int:
             print(r.summary())
             for path, err in r.errors.items():
                 print(f"  skipped {path}: {err}")
+            for path, note in r.warnings.items():
+                print(f"  warning {path}: {note}")
 
     if args.once:
         report(watcher.scan())
