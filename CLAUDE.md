@@ -15,7 +15,7 @@ bookmarks. Hackathon MVP: one pull request per feature, owners in README.md.
 - `extension/`: Chrome MV3 extension that exports history and bookmarks as JSON.
 
 ## Conventions
-- Run `pytest` before every PR. Tests must work offline: search tests use `FINDTHAT_EMBEDDER=hash`, and `tests/conftest.py` turns the CLIP and reranker models off (fakes in `tests/test_rag.py`).
+- Run `pytest` before every PR; GitHub Actions also runs it on every pull request (`.github/workflows/tests.yml`). Tests must work offline: search tests use `FINDTHAT_EMBEDDER=hash`, and `tests/conftest.py` turns the CLIP and reranker models off (fakes in `tests/test_rag.py`).
 - Item ids are stable per source (URL hash, file-content hash) so re-imports update rather than duplicate.
 - Privacy: nothing leaves the machine unless the user passed explicit consent (`consent=True`). Never commit `data/`, `.env` or real exports; demo data uses example domains.
 - Timestamps are naive local ISO strings (`Item.timestamp`).
