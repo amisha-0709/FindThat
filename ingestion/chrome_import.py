@@ -28,11 +28,20 @@ class UnrecognisedExport(ValueError):
 
 
 def parse_chrome_file(data) -> list[Item]:
+    """Parse any supported Chrome file. Raises only UnrecognisedExport on bad input."""
     try:
         payload = load_json(data)
     except (ValueError, UnicodeDecodeError) as exc:
         raise UnrecognisedExport(f"not a JSON file: {exc}") from exc
+    try:
+        return _parse_payload(payload)
+    except UnrecognisedExport:
+        raise
+    except (ValueError, TypeError, AttributeError, KeyError) as exc:
+        raise UnrecognisedExport(f"damaged export: {exc}") from exc
 
+
+def _parse_payload(payload) -> list[Item]:
     if isinstance(payload, dict) and "roots" in payload:
         return parse_bookmarks(payload)
     if isinstance(payload, dict) and ("history" in payload or "bookmarks" in payload):
@@ -56,14 +65,25 @@ def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__)
         return 1
+    # Titles can hold characters the console encoding lacks (e.g. ₹ on Windows
+    # when output is piped); print a replacement character instead of crashing.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+    status = 0
     for path in argv:
-        with open(path, "rb") as fh:
-            items = parse_chrome_file(fh.read())
+        try:
+            with open(path, "rb") as fh:
+                items = parse_chrome_file(fh.read())
+        except (OSError, UnrecognisedExport) as exc:
+            print(f"{path}: {exc}", file=sys.stderr)
+            status = 1
+            continue
         counts = Counter(it.source_type for it in items)
         print(f"{path}: {len(items)} items " + ", ".join(f"{k}={v}" for k, v in counts.items()))
         for it in sorted(items, key=lambda i: i.timestamp, reverse=True)[:5]:
             print(f"  {it.timestamp[:16]}  [{it.source_type}] {it.title}  <{it.original_reference}>")
-    return 0
+    return status
 
 
 if __name__ == "__main__":
