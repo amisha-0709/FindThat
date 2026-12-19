@@ -11,7 +11,7 @@ bookmarks. Hackathon MVP: one pull request per feature, owners in README.md.
 - `scripts/e2e_smoke.py`: the whole flow with the real models (watcher → index → searches, edits, deletes, voice); `tests/test_end_to_end.py` is the offline version.
 - `scripts/bench.py`: search latency and quality benchmark (Hit@5, MRR, Precision@5, per query kind) over the labelled cases in `scripts/bench_cases.py`; results in `docs/benchmark.md`.
 - `app.py` (Streamlit page, drawing only) and `app_support.py` (imports, demo data, open/preview; tested in `tests/test_app.py` with Streamlit's AppTest). Launchers: `run.bat`, `run.command`, `run.sh`.
-- `desktop/`: hotkey-summoned PySide6 app with push-to-talk voice (`python -m desktop`); `window.py` is the search bar, `commands.py` separates spoken actions from searches. Tested in `tests/test_desktop.py`.
+- `desktop/`: hotkey-summoned PySide6 app with push-to-talk voice (`python -m desktop`); `window.py` is the search bar, `commands.py` separates spoken actions from searches. Tested in `tests/test_desktop.py`. `webview.py` subclasses the window with the record-room page in `desktop/web/` (Qt WebEngine, `findthat://` scheme, web channel bridge; design in `DESIGN.md`), tested in `tests/test_webview.py`.
 - `extension/`: Chrome MV3 extension that exports history and bookmarks as JSON.
 
 ## Conventions

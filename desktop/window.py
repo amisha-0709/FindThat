@@ -97,6 +97,7 @@ def load_picture(item, width: int, height: int) -> QPixmap | None:
 
 
 class SearchWindow(QWidget):
+    WINDOW_SIZE = (780, 520)
     _finished = Signal(object, object)  # (callback, future), from worker threads
 
     def __init__(self, recorder=None, transcriber=None, opener: Callable[[str], object] = webbrowser.open,
@@ -125,7 +126,7 @@ class SearchWindow(QWidget):
                             | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setStyleSheet(STYLE)
-        self.resize(780, 520)
+        self.resize(*self.WINDOW_SIZE)
         self._build()
 
         self._typing = QTimer(self, singleShot=True, interval=150)
@@ -232,7 +233,8 @@ class SearchWindow(QWidget):
     def summon(self) -> None:
         screen = QGuiApplication.screenAt(self.cursor().pos()) or QGuiApplication.primaryScreen()
         area = screen.availableGeometry()
-        self.resize(min(780, area.width()), min(520, area.height()))
+        width, height = self.WINDOW_SIZE
+        self.resize(min(width, area.width()), min(height, area.height()))
         self.move(area.center().x() - self.width() // 2, area.top() + area.height() // 6)
         self.show()
         self.raise_()

@@ -69,11 +69,24 @@ only.
 The same index in a search bar you can call up from anywhere. It waits in the
 system tray.
 
+The window is a record room (see `DESIGN.md`): results are records on the
+shelf, the **turntable** on the right is the voice button, the **CD on the
+table** opens a glass box to type in (or just start typing), and the player in
+the middle shows the pick as a photo, a document, a CD or a record, depending
+on what it is, with a note on why it matched.
+
+The room needs Qt WebEngine (`PySide6-WebEngine`, installed by
+`requirements.txt` on Windows, macOS 14 or later and 64-bit Intel/AMD Linux).
+Elsewhere, or with `FINDTHAT_CLASSIC_UI=1`, the app uses the plain search bar.
+To preview the room in a browser with made-up results, run
+`python -m http.server -d desktop/web 8765` and open
+`http://localhost:8765/?demo`.
+
 | To do this | Use |
 |---|---|
 | Show or hide the search bar | `Ctrl+Shift+Space` |
 | Open it and start listening | `Ctrl+Alt+F` |
-| Speak while it is open | `Ctrl+M` or the mic button |
+| Speak while it is open | `Ctrl+M` or click the turntable |
 | Choose, open, hide | `↑` `↓`, `Enter`, `Esc` |
 | Quit | **Settings › Quit FindThat**, or the tray icon |
 
@@ -81,8 +94,9 @@ You can also say or type commands: "open", "open the second one",
 "only screenshots" (or files, history, bookmarks), "show everything",
 "settings", "clear search" and "close".
 
-The panel on the right shows the selected result: the picture, a link to open
-it, why it matched and related items. When nothing matches well, it says so and
+The player shows the selected result, and the **Why this** card next to it
+says why it matched, where it is and when (in the plain search bar, a panel on
+the right does this, with related items). When nothing matches well, it says so and
 lists the three closest.
 
 To change the shortcuts or speech model, set `FINDTHAT_HOTKEY`,
