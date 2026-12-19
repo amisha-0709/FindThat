@@ -2,7 +2,7 @@
 
 Titles and text come from web pages and files, so every label showing them is
 plain text: Qt would otherwise render markup found in them. The few labels
-with links (the source line, Related, the answer) escape every piece of page
+with links (the source line, Related) escape every piece of page
 text, and their links carry only an index ("open", "rel:2"), never a URL
 taken from a page: opening still goes through the same checks as Enter.
 """
@@ -26,7 +26,6 @@ from PySide6.QtWidgets import (
 from app_support import is_web, meta_line, open_original, snippet
 from desktop.commands import could_become_command, parse_command
 from desktop.voice import Recorder, Transcriber, VoiceError
-from search.answer import answer_question, is_question
 
 SOURCES = [("All", None), ("Screenshots", "screenshot"), ("History", "history"),
            ("Files", "file"), ("Bookmarks", "bookmark")]
@@ -45,7 +44,6 @@ QListWidget::item:selected { background: #E9E2FF; color: #1F1B2E; }
 QScrollArea, #detail { border: none; background: transparent; }
 QLabel#muted { color: #6F6E77; font-size: 12px; }
 QLabel#title { font-size: 16px; font-weight: 700; }
-QLabel#answer { background: #F4F1FF; border-radius: 10px; padding: 8px; }
 """
 
 
@@ -113,12 +111,9 @@ class SearchWindow(QWidget):
         self.results: list = []
         self._keywords: list[str] = []
         self._related: list = []
-        self._answer = None
         self._source = None
         self._last_query = ""
         self._search_seq = 0
-        self._answer_seq = 0
-        self._search_seq_at_ask = 0
         self._voice_seq = 0
         self._transcribing = False
         self._pool = None if runner else ThreadPoolExecutor(max_workers=2)
@@ -178,9 +173,6 @@ class SearchWindow(QWidget):
 
         self.status = _label("muted")
         layout.addWidget(self.status)
-        self.answer = _link_label("answer", self._link)
-        self.answer.hide()
-        layout.addWidget(self.answer)
 
         body = QHBoxLayout()
         self.list = QListWidget()
@@ -361,46 +353,8 @@ class SearchWindow(QWidget):
                 note = ("Nothing matches well. The closest anyway:" if results else
                         "Nothing matches yet. Try other words you remember.")
             self.status.setText(note)
-            if n and self.library.answer_consent and is_question(text):
-                self.ask(text, response.results)
 
-        self._show_answer(None)
         self.run(lambda: engine.search(text, source_filter=source), done)
-
-    # --- answers (Gemini, only with consent) -----------------------------
-    def ask(self, question: str, results: list) -> None:
-        self._answer_seq += 1
-        seq = self._answer_seq
-        self.answer.setText("Writing an answer from your results…")
-        self.answer.show()
-
-        def done(future: Future) -> None:
-            if seq != self._answer_seq or self._search_seq_at_ask != self._search_seq:
-                return  # a newer search or answer has started
-            if future.exception():
-                self._show_answer(None)
-                self.answer.setText(html.escape(f"No answer: {future.exception()}"))
-                self.answer.show()
-                return
-            self._show_answer(future.result())
-
-        self._search_seq_at_ask = self._search_seq
-        self.run(lambda: answer_question(question, results, consent=True), done)
-
-    def _show_answer(self, reply) -> None:
-        self._answer = reply
-        if reply is None:
-            self.answer.hide()
-            self.answer.clear()
-            return
-        text = html.escape(reply.text)
-        for n in range(1, len(reply.sources) + 1):  # [2] opens source 2
-            text = text.replace(f"[{n}]", f"<a href='src:{n}'>[{n}]</a>")
-        cited = reply.cited  # "Not in your memory." cites nothing, so lists nothing
-        names = " · ".join(f"<a href='src:{n}'>[{n}] {html.escape(_short(reply.sources[n - 1].item.title, 40))}</a>"
-                           for n in cited)
-        self.answer.setText(f"{text}<br><span style='color:#6F6E77'>{names}</span>" if names else text)
-        self.answer.show()
 
     def _show_results(self, results: list) -> None:
         self.results = results
@@ -444,15 +398,12 @@ class SearchWindow(QWidget):
         return ""
 
     def _link(self, href: str) -> None:
-        """A click on a link in the detail panel or the answer."""
+        """A click on a link in the detail panel."""
         kind, _, number = href.partition(":")
         if kind == "open":
             self.open_result()
         elif kind == "rel" and number.isdigit() and int(number) < len(self._related):
             self._open_item(self._related[int(number)])
-        elif kind == "src" and self._answer and number.isdigit() \
-                and 1 <= int(number) <= len(self._answer.sources):
-            self._open_item(self._answer.sources[int(number) - 1].item)
 
     # --- acting on results ------------------------------------------------
     def open_result(self, index: int | None = None) -> None:

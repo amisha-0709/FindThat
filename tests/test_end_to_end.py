@@ -14,7 +14,6 @@ from PIL import Image
 
 import ingestion.screenshots as screenshots
 from ingestion.watcher import Watcher
-from search.answer import answer_question
 from search.retrieval import SearchEngine
 from tests.test_rag import FakeImageModel
 
@@ -112,21 +111,3 @@ def test_nonsense_finds_nothing_but_offers_the_closest(world):
     engine, _, _ = world
     titles, response = _top(engine, "xylophone repair manual")
     assert titles == [] and len(response.hidden) <= 3
-
-
-def test_answers_need_consent_and_cite_their_sources(world):
-    engine, _, _ = world
-    question = "when is my visa appointment?"
-    results = engine.search(question).results
-    sent = []
-
-    def gemini(prompt):
-        sent.append(prompt)
-        return "Your Schengen visa appointment is on 14 January [1]."
-
-    assert answer_question(question, results, consent=False, generate=gemini) is None
-    assert sent == []
-    answer = answer_question(question, results, consent=True, generate=gemini)
-    assert answer.found and answer.cited == [1]
-    assert answer.sources[0].item.title == "travel_checklist.docx"
-    assert "bank statements" in sent[0] and "IMG_coffee" not in sent[0]

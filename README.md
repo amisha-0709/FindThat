@@ -30,7 +30,7 @@ Shared parts:
 | Local app (Streamlit) and launchers | `app.py`, `app_support.py`, `run.*` | ✅ in `main` |
 | Voice search (local Whisper), staged results, richer result cards | `search/voice.py`, `app.py` | ✅ in `main` |
 | Benchmark: 110 labelled queries, Hit@5, MRR, Precision@5 | `scripts/bench.py`, `scripts/bench_cases.py` | ✅ in `main` |
-| Hybrid RAG: local picture understanding (CLIP), rank fusion, relevance gate, cited answers (Gemini, consent), photo and no-answer benchmark, end-to-end test | `search/vision.py`, `search/rerank.py`, `search/answer.py`, `tests/test_end_to_end.py`, `scripts/e2e_smoke.py` | 🔄 in review |
+| Hybrid search: local picture understanding (CLIP), rank fusion, relevance gate, photo and no-answer benchmark, end-to-end test | `search/vision.py`, `search/rerank.py`, `tests/test_end_to_end.py`, `scripts/e2e_smoke.py` | 🔄 in review |
 
 Every source returns a list of `Item`s (see below), so each feature can be
 built and tested on its own before search and the interface are ready.
@@ -116,9 +116,7 @@ bookmarks), "show everything", "settings", "clear search" and "close".
 
 The panel on the right shows the selected result: the picture for a screenshot
 or photo, the title as a link (pages open in your browser, files in their app),
-the part that matched, why it matched, and related items you can click. With
-"Answer questions with Gemini" ticked in Settings, a question gets a short
-answer at the top whose [1] [2] open the results it used. When nothing matches
+the part that matched, why it matched, and related items you can click. When nothing matches
 well it says so and lists the three closest.
 
 Voice is push-to-talk: the microphone is on only after you ask, and stops when
@@ -182,14 +180,14 @@ python -m search.retrieval --import demo_data/*.json
 python -m search.retrieval "that job posting needing LangGraph"
 ```
 
-How a query is answered (hybrid retrieval, then an optional cited answer):
+How a query is answered (hybrid retrieval, all on this computer):
 
 ```
 query ─► understand ─► 4 retrievers ─► rank fusion ─► score + explain ─► relevance gate ─► results
-          (dates,       meaning (vectors)    (RRF)       (meaning, words,    (nothing weak     │
-           sources,     words (FTS5/BM25)                 time, colours,      is shown)        ▼
-           colours)     entity links                      picture)                     answer with [1] [2]
-                        pictures (CLIP)                                                (Gemini, consent only)
+          (dates,       meaning (vectors)    (RRF)       (meaning, words,    (nothing weak
+           sources,     words (FTS5/BM25)                 time, colours,      is shown)
+           colours)     entity links                      picture)
+                        pictures (CLIP)
 ```
 
 1. **Understand it** (`search/query_parser.py`, offline rules): dates such as
@@ -229,18 +227,9 @@ query ─► understand ─► 4 retrievers ─► rank fusion ─► score + ex
    "Seen 2 days ago, matching “last week”") and a strength label. A document
    appears once, with its best-matching section. `response.timings` has the
    milliseconds of every stage.
-7. **Answer** (`search/answer.py`, off by default, desktop app only): for a question, with the
-   "Answer questions with Gemini" box ticked in Settings, the question and short passages
-   (≤ 600 characters each) from the best 5 results go to Gemini, which must
-   answer only from them and cite them as [1], [2], or say "Not in your memory."
-   The citations are links to the results. An answer that cites none of your
-   results is replaced by "Not in your memory.", so you never get Gemini's general
-   knowledge or a web search: answers come only from your own files, screenshots,
-   history and bookmarks. Whole files and images are never sent.
 
-A cross-encoder reranker (`Xenova/ms-marco-MiniLM-L-6-v2`, about 80 MB) picks
-the answer's sources. It can also reorder the results with `FINDTHAT_RERANK=1`,
-but it is off by default: on the benchmark it found at most one more right item
+A cross-encoder reranker (`Xenova/ms-marco-MiniLM-L-6-v2`, about 80 MB) can
+reorder the results with `FINDTHAT_RERANK=1`, but it is off by default: on the benchmark it found at most one more right item
 out of 115 while adding about 100 ms to every search.
 
 Embeddings come from the local Model2Vec model `minishlab/potion-base-8M`
@@ -332,9 +321,7 @@ FindThat keeps its index on your machine. `data/`, `.env` and extension exports
 are git-ignored, so personal data never ends up in the repository. Voice
 recordings are transcribed in memory on this computer (`search/voice.py`,
 faster-whisper) and never written to disk or sent anywhere. Pictures are
-understood by a local CLIP model. Answers are the one feature that sends text
-out, and only when you tick its box: the question and short passages from the
-top results, never whole files or images.
+understood by a local CLIP model.
 
 ## Importing files (PDF, DOCX, TXT)
 

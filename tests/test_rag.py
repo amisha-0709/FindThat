@@ -1,6 +1,6 @@
 """The hybrid RAG pipeline: image understanding, rank fusion, reranking, the
-relevance gate, cited answers and the new date phrases. Offline: the image
-model, reranker and Gemini are small fakes with the same interface."""
+relevance gate and the new date phrases. Offline: the image
+model and reranker are small fakes with the same interface."""
 
 from datetime import datetime
 
@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from search.answer import Answer, answer_question, choose_sources, is_question
 from search.query_parser import parse_query
 from search.rerank import rrf
 from search.retrieval import SearchEngine, _about_pictures
@@ -163,47 +162,6 @@ def test_rrf_rewards_agreement_between_lists():
     assert rrf([]) == {}
 
 
-def test_answers_need_consent_and_cite_sources(engine):
-    results = engine.search("when is my visa appointment?", now=NOW).results
-    prompts = []
-
-    def fake_gemini(prompt):
-        prompts.append(prompt)
-        return "Your Schengen visa appointment is on 14 January [1]."
-
-    assert answer_question("when is my visa appointment?", results, consent=False,
-                           generate=fake_gemini) is None
-    assert prompts == []  # nothing was sent
-    reply = answer_question("when is my visa appointment?", results, consent=True,
-                            generate=fake_gemini, reranker=FakeReranker())
-    assert isinstance(reply, Answer) and reply.found and reply.cited == [1]
-    assert reply.sources[0].item.id == "visa"
-    sent = prompts[0]
-    assert "[1] travel_checklist.docx" in sent and "14 January" in sent
-    assert len(sent) < 5000  # short passages, never whole files
-
-
-def test_answer_says_when_the_memory_has_nothing(engine):
-    results = engine.search("kafka", now=NOW).results
-    reply = answer_question("who won the 1983 world cup?", results, consent=True,
-                            generate=lambda p: "Not in your memory.")
-    assert reply is not None and not reply.found and reply.cited == []
-
-
-def test_sources_are_the_most_relevant_results(engine):
-    results = engine.search("visa kafka", now=NOW).results
-    picked = choose_sources("idempotent producers", results, FakeReranker())
-    assert picked[0].item.id == "kafka"
-
-
-@pytest.mark.parametrize("text, expected", [
-    ("when is my visa appointment?", True), ("what did the internship ask for", True),
-    ("hackathon prize", False), ("visa?", True),
-])
-def test_is_question(text, expected):
-    assert is_question(text) is expected
-
-
 @pytest.mark.parametrize("text, start, end", [
     ("pdf from tuesday", "2026-12-15", "2026-12-16"),
     ("on saturday", "2026-12-19", "2026-12-20"),
@@ -229,10 +187,3 @@ def test_a_bare_weekday_is_not_a_date():
     assert parse_query("registration closes friday", now=NOW).date_start is None
     assert parse_query("black friday sale", now=NOW).date_start is None
     assert parse_query("pdf from friday", now=NOW).date_start is not None
-
-
-def test_an_answer_that_cites_nothing_is_not_shown(engine):
-    results = engine.search("visa appointment").results
-    reply = answer_question("what is the capital of peru?", results, consent=True,
-                            generate=lambda prompt: "The capital of Peru is Lima.")
-    assert reply.text == "Not in your memory." and not reply.found and reply.cited == []

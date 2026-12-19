@@ -11,9 +11,8 @@ Model: ms-marco-MiniLM-L-6-v2 as ONNX via fastembed (about 80 MB, downloaded
 on first use, then offline).
 
 Off for ordinary searches by default: on scripts/bench.py it added one hit
-in 115 at 1,000 items and none at 10,000, for 75-95 ms per search. It is
-used to choose the sources of a written answer (search/answer.py), where a
-second more doesn't matter. `FINDTHAT_RERANK=1` turns it on for every search.
+in 115 at 1,000 items and none at 10,000, for 75-100 ms per search.
+`FINDTHAT_RERANK=1` turns it on for every search.
 """
 
 from __future__ import annotations
@@ -68,7 +67,7 @@ class Reranker:
 
 @lru_cache(maxsize=1)
 def load_reranker() -> Reranker | None:
-    """The model itself, whatever the setting (used by the answer step)."""
+    """The model itself, whatever the setting (scripts/bench.py measures it)."""
     if importlib.util.find_spec("fastembed") is None:
         return None
     try:

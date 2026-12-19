@@ -32,15 +32,6 @@ class Library:
             self.start_watching(self.folders)
 
     @property
-    def answer_consent(self) -> bool:
-        """Whether questions may be answered by Gemini from the top results. Off by default."""
-        return self.engine.db.get_setting("answer_consent", False) is True
-
-    @answer_consent.setter
-    def answer_consent(self, value: bool) -> None:
-        self.engine.db.set_setting("answer_consent", bool(value))
-
-    @property
     def folders(self) -> list[str]:
         saved = self.engine.db.get_setting("watch_folders", None)
         return saved if saved is not None else [str(p) for p in suggested_folders()]

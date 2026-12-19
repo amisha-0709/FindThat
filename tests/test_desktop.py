@@ -329,30 +329,6 @@ def test_link_text_from_pages_is_escaped(window, library):
     assert "<script>" not in window.link.text() and "&lt;script&gt;" in window.link.text()
 
 
-def test_questions_get_an_answer_only_with_consent(window, library, monkeypatch):
-    import desktop.window as dw
-    from search.answer import Answer
-    asked = []
-
-    def fake_answer(question, results, consent):
-        asked.append(question)
-        return Answer("The prize pool is ₹50,000 [1].", sources=results[:2], cited=[1])
-
-    monkeypatch.setattr(dw, "answer_question", fake_answer)
-    files = []
-    monkeypatch.setattr(dw, "open_original", lambda ref: files.append(ref) or True)
-    window.heard("how big is the hackathon prize?")
-    assert asked == [] and window.answer.isHidden()
-    library.answer_consent = True
-    window.heard("how big is the hackathon prize?")
-    assert asked and not window.answer.isHidden()
-    assert "href='src:1'" in window.answer.text() and "₹50,000" in window.answer.text()
-    window.answer.linkActivated.emit("src:1")
-    assert len(window.opened) + len(files) == 1
-    window.heard("hackathon")  # not a question: no answer
-    assert len(asked) == 1 and window.answer.isHidden()
-
-
 def test_nothing_matching_says_so_and_offers_the_closest(window):
     window.heard("xylophone repair manual")
     assert window.status.text().startswith("Nothing matches")

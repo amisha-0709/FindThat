@@ -10,8 +10,7 @@ person would type and prints what came first and how long each took.
 --photo PATH:WORD  a photo with no text and the word you would search it by
 --audio PATH       a speech clip; local Whisper turns it into a search
 
-Gemini answers run only with --answers and a GEMINI_API_KEY (consent given
-on the command line). The first run downloads about 500 MB of models.
+Nothing is sent anywhere. The first run downloads about 400 MB of models.
 Exit code 1 if any check fails.
 """
 
@@ -79,7 +78,6 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--photo", action="append", default=[], help="PATH:WORD")
     parser.add_argument("--audio", type=Path)
-    parser.add_argument("--answers", action="store_true", help="ask Gemini (sends passages to Google)")
     args = parser.parse_args(argv)
     photos = []
     for spec in args.photo:
@@ -87,7 +85,6 @@ def main(argv: list[str]) -> int:
         photos.append((Path(path), word))
 
     from ingestion.watcher import Watcher
-    from search.rerank import load_reranker
     from search.retrieval import SearchEngine
     from search.vision import get_image_model
 
@@ -139,21 +136,6 @@ def main(argv: list[str]) -> int:
             text = transcribe(args.audio.read_bytes())
             _check("whisper transcript", bool(text.strip()),
                    f"{text!r} in {time.perf_counter() - begun:.1f} s", failures)
-
-        print("\nAnswer sources (reranker)")
-        from search.answer import choose_sources
-        question = "what do I need to cook lentils?"
-        results = engine.search("lentil stew").results + engine.search(question).results
-        sources = choose_sources(question, results, load_reranker())
-        print("  picked:", [s.item.title for s in sources] or "(none)")
-        if args.answers:
-            from ingestion.screenshots import gemini_api_keys
-            from search.answer import answer_question, gemini_generate
-            keys = gemini_api_keys()
-            answer = answer_question(question, results, consent=True, generate=gemini_generate(keys)) \
-                if keys else None
-            _check("gemini answer", bool(answer and answer.cited),
-                   answer.text if answer else "no GEMINI_API_KEY", failures)
 
     print(f"\n{'All checks passed' if not failures else f'{len(failures)} failed: ' + ', '.join(failures)}")
     return 1 if failures else 0
