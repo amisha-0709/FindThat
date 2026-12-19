@@ -105,3 +105,78 @@ search engine works across all of them:
 
 FindThat keeps its index on your machine. `data/`, `.env` and extension exports
 are git-ignored, so personal data never ends up in the repository.
+
+## Importing files (PDF, DOCX, TXT)
+
+Owner: Justin. Code in `ingestion/documents.py`.
+
+```python
+from ingestion.documents import ingest_document, ingest_upload, ingest_folder
+
+items = ingest_document("notes/regression.pdf")             # one file -> list[Item]
+items = ingest_upload(uploaded.getvalue(), uploaded.name)   # a Streamlit upload
+items, errors = ingest_folder("~/Documents")                # bulk import
+```
+
+- Each document is split into chunks of about 1,200 characters. Each chunk is
+  one `Item` with `source_type="file"`, and its `location` says where it came
+  from (`page 3` for a PDF, `paragraphs 4–6` for DOCX and text), so a result
+  can point at the right section and not only the file.
+- All chunks of a file share a `parent_id`, so results can be grouped by file.
+  Ids come from the file's path, so indexing a file again replaces its chunks
+  instead of duplicating them.
+- `timestamp` is the file's last-modified time, so "the PDF I saved last week"
+  works.
+- Uploads are kept in `data/files/` (git-ignored) so "open original" has a
+  file to open.
+- Scanned PDFs with no text layer, password-protected PDFs and empty files
+  are reported with a readable error, not indexed.
+
+Preview what would be indexed:
+
+```bash
+python -m ingestion.documents demo_data/documents/
+```
+
+`demo_data/documents/` has three small sample files that answer the spec's
+example searches (the regression PDF with a housing example, the hackathon with
+a ₹50,000 prize, notes on agentic workflows).
+
+## Continuous background indexing
+
+Code in `ingestion/watcher.py`. The watcher checks folders the user chose
+every few seconds and indexes what is new, changed or deleted:
+
+| File | Indexed by |
+|---|---|
+| PDF, DOCX, TXT, Markdown | `ingestion/documents.py` |
+| `findthat-export*.json` saved by the Chrome extension | `ingestion/chrome_import.py`, so new browsing activity is picked up from Downloads |
+| PNG, JPG, WEBP screenshots | `ingestion/screenshots.py` (`process_screenshots`), once Manish's PR is merged. Local OCR only, unless the user opts in with `Watcher(..., screenshot_consent=True)` |
+
+```python
+from ingestion.watcher import Watcher
+
+watcher = Watcher(["~/Documents", "~/Downloads"],
+                  on_index=store.upsert,    # receives list[Item]
+                  on_remove=store.delete)   # receives list of item ids
+thread, stop = watcher.start(interval=10)  # background thread; stop.set() ends it
+```
+
+Try it without the app:
+
+```bash
+python -m ingestion.watcher ~/Documents ~/Downloads --once
+```
+
+- Only the folders you pass are read. Hidden files and folders (`.ssh`,
+  `.git`, ...), `.env` files, unfinished downloads and anything you pass with
+  `--exclude` (or `exclude=[...]`) are never opened.
+- A changed file has its old chunks replaced; a deleted file is removed from
+  the index. Deleting a Chrome export does not erase the history it imported.
+- Files still being written are picked up on the next pass. A file that can't
+  be read is reported once and retried when it changes.
+- What has been indexed is remembered in `data/watch_state.json`, so
+  restarting FindThat doesn't index everything again, and files added or
+  deleted while it was closed are caught up.
+- It polls instead of using OS file events: no extra package, the same on
+  Windows, macOS and Linux.

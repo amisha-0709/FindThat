@@ -1,0 +1,7 @@
+Reading notes: agentic workflows
+
+An agentic workflow lets a language model plan, call tools and check its own work in a loop, instead of answering in one shot.
+
+Patterns worth remembering: reflection (the model critiques its draft), tool use (search, code execution), planning (break the task into steps) and multi-agent collaboration (a researcher agent and a writer agent hand work to each other).
+
+Internship idea: the AI engineering internship I saw asked for Python, n8n and LangGraph, so building one small agent end to end is good practice.
