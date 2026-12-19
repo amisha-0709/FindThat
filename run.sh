@@ -30,4 +30,7 @@ if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP")" != "$NEW" ]; then
   .venv/bin/python -m pip install -r requirements.txt
   echo "$NEW" > "$STAMP"
 fi
+if [ "${1:-}" = "desktop" ]; then
+  exec .venv/bin/python -m desktop
+fi
 exec .venv/bin/python -m streamlit run app.py

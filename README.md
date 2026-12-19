@@ -92,6 +92,32 @@ In the app:
 
 Streamlit's usage statistics are turned off in `.streamlit/config.toml`.
 
+## Desktop app
+
+The same index, in a search bar you can call up from anywhere. Double-click
+`desktop.bat` (Windows) or `desktop.command` (macOS), or run `./desktop.sh`
+(Linux). It waits in the system tray.
+
+| Do this | With |
+|---|---|
+| Show or hide the search bar | `Ctrl+Shift+Space` |
+| Open it and start listening | `Ctrl+Alt+F` |
+| Speak while it is open | `Ctrl+M` or the mic button |
+| Choose, open, hide | `↑` `↓`, `Enter`, `Esc` |
+
+Type or say what you remember. A few phrases are actions instead of searches:
+"open", "open the second one", "only screenshots" (or files, history,
+bookmarks), "show everything", "settings", "clear search" and "close".
+
+Voice is push-to-talk: the microphone is on only after you ask, and stops when
+you pause. Speech is transcribed on your computer by faster-whisper; audio is
+never saved or sent. The first use downloads the speech model (`base.en`, about
+150 MB). Set `FINDTHAT_WHISPER_MODEL`, `FINDTHAT_HOTKEY` or
+`FINDTHAT_VOICE_HOTKEY` in `.env` to change the model or shortcuts.
+
+On macOS, hotkeys need Accessibility permission for the terminal that starts the
+app. On Linux, global hotkeys need X11.
+
 ## Importing Chrome history and bookmarks
 
 1. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**
