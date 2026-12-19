@@ -28,6 +28,7 @@ python-docx>=1.1             # DOCX text extraction
 pillow>=10.0                 # screenshots
 rapidocr>=3.0                # local OCR for screenshots
 onnxruntime>=1.18            # runs the OCR models
+fastembed>=0.5               # local CLIP (pictures) and reranker, on onnxruntime; ~430 MB of models on first use
 
 # Screenshot understanding / query interpretation (optional cloud AI)
 google-genai>=1.0

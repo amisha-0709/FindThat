@@ -290,3 +290,75 @@ def test_search_runs_off_the_interface_thread(qapp, library):
             break
         QTest.qWait(20)
     assert win.results
+
+
+def test_detail_shows_a_clickable_link_and_related_items(window, monkeypatch):
+    import desktop.window as dw
+    files = []
+    monkeypatch.setattr(dw, "open_original", lambda ref: files.append(ref) or True)
+    window.heard("hackathon")
+    hit = window.results[0]
+    web = next(h for h in window.results if h.item.original_reference.startswith("http"))
+    window.list.setCurrentRow(window.results.index(web))
+    assert window.link.textFormat() == Qt.TextFormat.RichText
+    assert "href='open'" in window.link.text()  # the link carries no page-supplied URL
+    window.link.linkActivated.emit("open")
+    assert window.opened == [web.item.original_reference]
+    window.summon()
+    window.list.setCurrentRow(window.results.index(hit))
+    if window._related:
+        window.related.linkActivated.emit("rel:0")
+        assert len(window.opened) + len(files) == 2
+    before = len(window.opened) + len(files)
+    window.related.linkActivated.emit("rel:99")  # stale or odd links do nothing
+    window.link.linkActivated.emit("javascript:alert(1)")
+    assert len(window.opened) + len(files) == before
+
+
+def test_link_text_from_pages_is_escaped(window, library):
+    library.engine.index([Item(id="evil2", source_type="history", title="<b>zebra</b>",
+                               content="zebra", original_reference="https://x.example/<script>")])
+    window.heard("zebra")
+    assert "<script>" not in window.link.text() and "&lt;script&gt;" in window.link.text()
+
+
+def test_screenshot_shows_its_picture(window, library, tmp_path):
+    from PIL import Image
+    path = tmp_path / "IMG_quokka.png"
+    Image.new("RGB", (800, 400), "orange").save(path)
+    library.engine.index([Item(id="shot_q", source_type="screenshot", title="IMG_quokka",
+                               content="quokka", original_reference=str(path))])
+    window.heard("quokka")
+    assert window.results[0].item.id == "shot_q"
+    assert not window.preview.isHidden() and window.preview.pixmap().width() <= 300
+    window.heard("hackathon")
+    assert window.preview.isHidden()
+
+
+def test_questions_get_an_answer_only_with_consent(window, library, monkeypatch):
+    import desktop.window as dw
+    from search.answer import Answer
+    asked = []
+
+    def fake_answer(question, results, consent):
+        asked.append(question)
+        return Answer("The prize pool is ₹50,000 [1].", sources=results[:2], cited=[1])
+
+    monkeypatch.setattr(dw, "answer_question", fake_answer)
+    files = []
+    monkeypatch.setattr(dw, "open_original", lambda ref: files.append(ref) or True)
+    window.heard("how big is the hackathon prize?")
+    assert asked == [] and window.answer.isHidden()
+    library.answer_consent = True
+    window.heard("how big is the hackathon prize?")
+    assert asked and not window.answer.isHidden()
+    assert "href='src:1'" in window.answer.text() and "₹50,000" in window.answer.text()
+    window.answer.linkActivated.emit("src:1")
+    assert len(window.opened) + len(files) == 1
+    window.heard("hackathon")  # not a question: no answer
+    assert len(asked) == 1 and window.answer.isHidden()
+
+
+def test_nothing_matching_says_so_and_offers_the_closest(window):
+    window.heard("xylophone repair manual")
+    assert window.status.text().startswith("Nothing matches")

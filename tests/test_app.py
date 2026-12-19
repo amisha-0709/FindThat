@@ -96,6 +96,8 @@ def test_page_searches_filters_and_removes(tmp_path):
     assert not at.exception
     page = " ".join(m.value for m in at.markdown)
     assert "Build for Bharat Hackathon" in page and "Why: Mentions hackathon" in page
+    # A page from Chrome history opens from its title in one click.
+    assert "<a href='https://devfolio.example.com/hackathons/build-for-bharat' target='_blank'" in page
 
     remove = [b for b in at.button if b.label == "Remove from index"]
     remove[0].click().run()

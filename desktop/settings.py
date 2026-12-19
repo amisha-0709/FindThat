@@ -49,6 +49,11 @@ class SettingsDialog(QDialog):
         self.consent.setChecked(library.consent)
         self.consent.toggled.connect(self._set_consent)
         layout.addWidget(self.consent)
+        self.answers = QCheckBox("Answer questions with Gemini (sends your question and short "
+                                 "passages from the top results to Google)")
+        self.answers.setChecked(library.answer_consent)
+        self.answers.toggled.connect(lambda value: setattr(self.library, "answer_consent", value))
+        layout.addWidget(self.answers)
         self.add_button = button("Add files…", self.add_files)
         self.demo_button = button("Load sample data", self.load_samples)
         self.message = QLabel(wordWrap=True)
@@ -71,7 +76,7 @@ class SettingsDialog(QDialog):
         heading("Delete")
         button("Delete the index…", self.delete_index)
         note = QLabel("Your index lives in the data folder on this computer. Voice is transcribed "
-                      "here too. Nothing is uploaded unless you tick the Gemini box.", wordWrap=True)
+                      "here too. Nothing is uploaded unless you tick a Gemini box.", wordWrap=True)
         layout.addWidget(note)
 
     def _say(self, text: str) -> None:

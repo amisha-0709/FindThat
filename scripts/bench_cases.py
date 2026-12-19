@@ -252,3 +252,39 @@ QUERIES: list[tuple[str, set[str], str]] = [
     ("third wave network", {"n_wifi_shot"}, "exact"),
     ("internet login at the coffee shop", {"n_wifi_shot"}, "paraphrase"),
 ]
+
+# Nothing in the corpus answers these, and the filler avoids their topics:
+# the right result is an empty page, not ten weak guesses.
+NO_ANSWER = [
+    "xylophone repair manual",
+    "what is the capital of peru",
+    "my dentist appointment",
+    "knitting pattern for a scarf",
+    "how to fix a leaking tap",
+    "volcano eruption in iceland",
+    "chess opening theory",
+    "piano sheet music",
+    "car insurance renewal",
+    "wedding invitation card",
+    "astronomy telescope buying guide",
+    "growing sunflowers on a balcony",
+    "submarine documentary",
+    "parking ticket fine",
+    "guinea pig diet",
+]
+
+# Photos without any text, found only through the local image model. They
+# are not in the repository (licences): pass a folder with these files to
+# `bench.py --photos DIR` (any coffee / latte / cat photos will do).
+PHOTOS = {
+    "coffee_cup.jpg": ("n_photo_coffee", 6),
+    "coffee_latte.jpg": ("n_photo_latte", 40),
+    "cats.png": ("n_photo_cats", 15),
+}
+PHOTO_QUERIES: list[tuple[str, set[str], str]] = [
+    ("I have an image with coffee on it", {"n_photo_coffee", "n_photo_latte"}, "photo"),
+    ("photo of a cup of espresso", {"n_photo_coffee"}, "photo"),
+    ("latte picture", {"n_photo_latte"}, "photo"),
+    ("picture of cats sleeping", {"n_photo_cats"}, "photo"),
+    ("coffee photo from last week", {"n_photo_coffee"}, "photo"),
+]
