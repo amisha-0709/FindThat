@@ -81,9 +81,6 @@ In the app:
   screenshots. Screenshots are read with local OCR unless you tick the Gemini box,
   and a local picture model sees what is in them, so a photo with no text is found
   by "an image with coffee on it" (about 350 MB, downloaded with the first picture).
-- **Sidebar › Answer questions with Gemini** (off by default): a question such as
-  "how big is the hackathon prize?" gets a short answer above the results, with
-  [1] [2] links to the results it came from.
 - Titles of pages from Chrome are links: one click opens the page.
 - **Sidebar › Watch folders**: index new files in the folders you choose,
   every 10 seconds, while the app runs.
@@ -232,8 +229,8 @@ query ─► understand ─► 4 retrievers ─► rank fusion ─► score + ex
    "Seen 2 days ago, matching “last week”") and a strength label. A document
    appears once, with its best-matching section. `response.timings` has the
    milliseconds of every stage.
-7. **Answer** (`search/answer.py`, off by default): for a question, with the
-   "Answer questions with Gemini" box ticked, the question and short passages
+7. **Answer** (`search/answer.py`, off by default, desktop app only): for a question, with the
+   "Answer questions with Gemini" box ticked in Settings, the question and short passages
    (≤ 600 characters each) from the best 5 results go to Gemini, which must
    answer only from them and cite them as [1], [2], or say "Not in your memory."
    The citations are links to the results. An answer that cites none of your

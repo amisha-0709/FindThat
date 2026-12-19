@@ -20,7 +20,6 @@ from app_support import (
 )
 from ingestion.watcher import Watcher, suggested_folders
 from search import voice
-from search.answer import answer_question, is_question
 from search.enrich import Enricher
 from search.retrieval import SearchEngine
 from storage.models import SOURCE_LABELS
@@ -103,14 +102,6 @@ with st.sidebar:
         value=False,
         help="Off: screenshots are read with local OCR and never leave this computer.",
     )
-    answers = st.checkbox(
-        "Answer questions with Gemini (sends your question and short passages from the "
-        "top results to Google)",
-        value=engine.db.get_setting("answer_consent", False) is True,
-        help="Off: nothing about your searches leaves this computer.",
-    )
-    if answers != (engine.db.get_setting("answer_consent", False) is True):
-        engine.db.set_setting("answer_consent", answers)
     uploads = st.file_uploader(
         "Chrome exports, documents or screenshots",
         type=[e.lstrip(".") for e in ACCEPTED_UPLOADS],
@@ -231,30 +222,6 @@ def draw_quick(items) -> None:
                         unsafe_allow_html=True)
 
 
-def draw_answer(question: str, results) -> None:
-    """The generation step: Gemini answers from the top results, with sources."""
-    try:
-        with st.spinner("Writing an answer from your results…"):
-            reply = answer_question(question, results, consent=True)
-    except Exception as exc:
-        st.warning(f"No written answer: {exc}")
-        return
-    if reply is None:
-        return
-    numbers = reply.cited  # "Not in your memory." cites nothing, so lists nothing
-    links = []
-    for n in numbers:
-        item = reply.sources[n - 1].item
-        label = html.escape(f"[{n}] {item.title[:60]}")
-        ref = item.original_reference
-        links.append(f"<a href='{html.escape(ref, quote=True)}' target='_blank' rel='noopener'>"
-                     f"{label}</a>" if is_web(ref) else label)
-    with st.container(border=True):
-        st.markdown(f"<p style='margin:0'>{html.escape(reply.text)}</p>" +
-                    (f"<p class='ft-related'>Sources: {' · '.join(links)}</p>" if links else ""),
-                    unsafe_allow_html=True)
-
-
 def draw_related(item) -> None:
     related = engine.related(item.id)
     if not related:
@@ -324,8 +291,6 @@ if query.strip():
             note = "Nothing matches well." if response.hidden else "Nothing matches yet."
             note += " Try other words you remember, or another source."
         st.caption(note)
-        if n and answers and is_question(query):
-            draw_answer(query, response.results)
         for hit in response.results:
             draw_result(hit, response.query.keywords)
         if not n and response.hidden:
