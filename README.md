@@ -17,8 +17,8 @@ Hackathon MVP, built feature by feature, one pull request per feature.
 |---|---|---|---|---|
 | Bookmarks and history | Chrome API | Amisha | `extension/`, `ingestion/history.py`, `ingestion/bookmarks.py`, `ingestion/chrome_import.py` | ✅ done |
 | Screenshots | OCR + vision | Manish | `ingestion/screenshots.py` | ✅ in `main` |
-| Files (PDF, DOCX, TXT) | Text extraction | Justin | `ingestion/documents.py` | ✅ in review ([#3](https://github.com/amisha-0709/FindThat/pull/3)) |
-| Continuous background indexing | Folder watcher (files, screenshots, Chrome exports) | Justin | `ingestion/watcher.py` | ✅ in review ([#3](https://github.com/amisha-0709/FindThat/pull/3)) |
+| Files (PDF, DOCX, TXT) | Text extraction | Justin | `ingestion/documents.py` | ✅ in `main` |
+| Continuous background indexing | Folder watcher (files, screenshots, Chrome exports) | Justin | `ingestion/watcher.py` | ✅ in `main` |
 
 Shared parts:
 
