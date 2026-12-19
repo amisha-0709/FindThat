@@ -12,9 +12,11 @@ sounddevice>=0.5             # microphone; Linux also needs libportaudio2
 pynput>=1.7; sys_platform != "win32"   # hotkeys on macOS and Linux
 
 # Storage and search
-chromadb>=1.0
-sentence-transformers>=3.0   # pulls in torch
 numpy>=2.0
+model2vec>=0.4               # default embedder: fast, small, no torch
+# Optional:
+#   sentence-transformers>=3.0   FINDTHAT_EMBEDDER=minilm (pulls in torch)
+#   chromadb>=1.0                SearchEngine(..., prefer_chroma=True)
 
 # Ingestion
 pymupdf>=1.24                # PDF text extraction

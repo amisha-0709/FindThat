@@ -1,10 +1,16 @@
 """Text embeddings.
 
-The default is a local Sentence Transformers model, so search works offline once
-the model has been downloaded. If the package or the model is unavailable,
-FindThat falls back to a small hashing embedder: much weaker at meaning, but it
-keeps the app and the tests running anywhere.
-Set FINDTHAT_EMBEDDER=hash to force the fallback.
+Turning the query into a vector is the one model call on every search, so the
+default is a static Model2Vec model: about 1 ms per query on a CPU, no torch,
+a ~30 MB download, and it loads in about a second. Sentence Transformers
+(MiniLM) is better at meaning but needs torch and takes several seconds to load;
+pick it with FINDTHAT_EMBEDDER=minilm. If neither is available, a small hashing
+embedder keeps the app and the tests running anywhere (FINDTHAT_EMBEDDER=hash).
+
+    FINDTHAT_EMBEDDER = model2vec (default) | minilm | hash
+    FINDTHAT_EMBEDDING_MODEL = model name for the chosen embedder
+
+Every model gets its own vector collection, so switching just re-embeds.
 """
 
 from __future__ import annotations
@@ -19,7 +25,9 @@ import numpy as np
 
 log = logging.getLogger(__name__)
 
-DEFAULT_MODEL = os.getenv("FINDTHAT_EMBEDDING_MODEL", "all-MiniLM-L6-v2")
+MODEL2VEC_MODEL = "minishlab/potion-base-8M"
+MINILM_MODEL = "all-MiniLM-L6-v2"
+DEFAULT_MODEL = MINILM_MODEL  # kept for callers of SentenceTransformerEmbedder()
 _TOKEN = re.compile(r"[a-z0-9₹$]+")
 
 
@@ -41,6 +49,7 @@ class HashingEmbedder:
 
     def encode(self, texts: list[str]) -> np.ndarray:
         out = np.zeros((len(texts), self.dim), dtype=np.float32)
+        # Stable across runs and machines (Python's hash() is randomised).
         for row, text in enumerate(texts):
             for f in self._features(text):
                 h = int(hashlib.md5(f.encode()).hexdigest()[:8], 16)
@@ -54,9 +63,26 @@ class SentenceTransformerEmbedder:
 
         self.model = SentenceTransformer(model_name)
         self.name = model_name
+        self.dim = int(self.model.get_sentence_embedding_dimension() or 0)
 
     def encode(self, texts: list[str]) -> np.ndarray:
         vecs = self.model.encode(texts, batch_size=32, show_progress_bar=False)
+        return _normalize(np.asarray(vecs, dtype=np.float32))
+
+
+class Model2VecEmbedder:
+    """Static embeddings: a word-vector lookup and a mean, no neural network
+    at query time. See https://github.com/MinishLab/model2vec."""
+
+    def __init__(self, model_name: str = MODEL2VEC_MODEL):
+        from model2vec import StaticModel
+
+        self.model = StaticModel.from_pretrained(model_name)
+        self.name = model_name
+        self.dim = int(self.model.dim)
+
+    def encode(self, texts: list[str]) -> np.ndarray:
+        vecs = self.model.encode(list(texts), show_progress_bar=False)
         return _normalize(np.asarray(vecs, dtype=np.float32))
 
 
@@ -68,10 +94,20 @@ def _normalize(m: np.ndarray) -> np.ndarray:
 
 @lru_cache(maxsize=1)
 def get_embedder():
-    if os.getenv("FINDTHAT_EMBEDDER", "").lower() == "hash":
+    """The process-wide embedder, loaded once. Falls back down the list
+    model2vec -> minilm -> hash when a package or model download is missing."""
+    choice = os.getenv("FINDTHAT_EMBEDDER", "model2vec").lower()
+    model = os.getenv("FINDTHAT_EMBEDDING_MODEL")
+    if choice == "hash":
         return HashingEmbedder()
-    try:
-        return SentenceTransformerEmbedder()
-    except Exception as exc:  # package missing, model download blocked, ...
-        log.warning("Sentence Transformers unavailable (%s); using hashing fallback", exc)
-        return HashingEmbedder()
+    order = ["minilm", "model2vec"] if choice in ("minilm", "sentence-transformers", "st") \
+        else ["model2vec", "minilm"]
+    for name in order:
+        try:
+            if name == "model2vec":
+                return Model2VecEmbedder(model if model and choice == name else MODEL2VEC_MODEL)
+            return SentenceTransformerEmbedder(model if model and choice != "model2vec" else MINILM_MODEL)
+        except Exception as exc:  # package missing, model download blocked, ...
+            log.warning("%s embedder unavailable (%s)", name, exc)
+    log.warning("No embedding model available; using the hashing fallback")
+    return HashingEmbedder()
