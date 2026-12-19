@@ -10,6 +10,8 @@ toolbarMode = "minimal"
 # Only this computer can open the app.
 address = "localhost"
 port = 8501
+# Skip Streamlit's first-run "Email:" question, which would stall the launchers.
+showEmailPrompt = false
 maxUploadSize = 50
 
 [theme]
