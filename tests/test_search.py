@@ -4,11 +4,13 @@ These tests use the offline hashing embedder so they run without downloading
 a model; the real model is exercised by running the app.
 """
 
+import importlib.util
 import threading
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
+
 import pytest
 
 from ingestion.chrome_import import parse_chrome_file
@@ -95,7 +97,14 @@ def test_database_round_trip_counts_and_delete():
     assert db.delete([f"x{i}" for i in range(1200)] + ["s1"]) == 1  # beyond SQLite's limit
 
 
-@pytest.mark.parametrize("store_cls", [NumpyVectorStore, ChromaVectorStore])
+HAS_CHROMA = importlib.util.find_spec("chromadb") is not None
+
+
+@pytest.mark.parametrize("store_cls", [
+    NumpyVectorStore,
+    pytest.param(ChromaVectorStore, marks=pytest.mark.skipif(
+        not HAS_CHROMA, reason="chromadb is optional and not installed")),
+])
 def test_vector_stores_persist_filter_and_delete(tmp_path, store_cls):
     store = store_cls(tmp_path, "test")
     vecs = np.eye(3, dtype=np.float32)

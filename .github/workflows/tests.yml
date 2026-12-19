@@ -37,7 +37,8 @@ jobs:
             libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libportaudio2
 
       - name: Install requirements
-        run: pip install -r requirements.txt
+        # chromadb is optional for users; installed here so its vector store stays tested.
+        run: pip install -r requirements.txt chromadb
 
       - name: Run tests
         run: pytest -q
