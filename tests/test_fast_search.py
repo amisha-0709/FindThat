@@ -202,3 +202,54 @@ def test_enrichment_is_queued_only_after_the_ocr_entry_is_stored(tmp_path, monke
     os.utime(tmp_path / "a.png", (1, 1))
     w.scan()
     assert order == ["stored", "queued", "stored", "queued"]
+
+
+def test_quick_search_is_keyword_only_one_per_document():
+    from search.retrieval import SearchEngine
+    engine = SearchEngine(None)
+    engine.index([
+        Item(id="c1", parent_id="doc", source_type="file", title="visa.docx", content="Schengen visa photos"),
+        Item(id="c2", parent_id="doc", source_type="file", title="visa.docx", content="visa hotel booking"),
+        Item(id="h1", source_type="history", title="Visa rules", content="visa"),
+        Item(id="x", source_type="history", title="Cricket scores", content="match"),
+    ])
+    got = [i.id for i in engine.quick_search("visa")]
+    assert set(got) in ({"c1", "h1"}, {"c2", "h1"}) and len(got) == 2
+    assert [i.id for i in engine.quick_search("visa", source_filter="history")] == ["h1"]
+    assert "x" not in [i.id for i in engine.quick_search("visa")]
+
+
+def test_related_prefers_shared_entities_and_skips_own_document():
+    from search.retrieval import SearchEngine
+    engine = SearchEngine(None)
+    engine.index([
+        Item(id="job", source_type="screenshot", title="Acme Labs internship",
+             content="Build agents with LangGraph at Acme Labs"),
+        Item(id="job2", parent_id="job_doc", source_type="file", title="offer.pdf",
+             content="Acme Labs offer letter"),
+        Item(id="job3", parent_id="job_doc", source_type="file", title="offer.pdf",
+             content="Acme Labs joining date"),
+        Item(id="lg", source_type="bookmark", title="LangGraph docs", content="graphs of agents"),
+        Item(id="pasta", source_type="history", title="Pasta recipe", content="tomato basil"),
+    ])
+    related = [i.id for i in engine.related("job")]
+    assert "pasta" not in related and "lg" in related
+    assert len({i for i in related if i in ("job2", "job3")}) == 1  # one per document
+    assert "job3" not in [i.id for i in engine.related("job2")]  # never its own document
+    assert engine.related("missing") == []
+
+
+def test_transcribe_reads_from_memory_and_tidies_the_text():
+    from search import voice
+
+    class FakeModel:
+        def transcribe(self, audio, **kw):
+            self.audio, self.kw = audio, kw
+            seg = type("S", (), {"text": "  the hackathon page "})
+            return iter([seg, type("S", (), {"text": "from last week. "})]), None
+
+    m = FakeModel()
+    assert voice.transcribe(b"wav-bytes", model=m) == "the hackathon page from last week"
+    assert m.audio.read() == b"wav-bytes"  # a BytesIO: never written to disk
+    assert m.kw["vad_filter"] is True
+    assert voice.transcribe(b"", model=m) == ""

@@ -111,6 +111,11 @@ class NumpyVectorStore:
         sims = self._buf[[r for _, r in rows]] @ np.asarray(vector, dtype=np.float32)
         return {i: float(s) for (i, _), s in zip(rows, sims)}
 
+    def vector(self, item_id: str) -> np.ndarray | None:
+        """The stored vector of one item (a copy), or None."""
+        row = self._row.get(item_id)
+        return None if row is None else self._buf[row].copy()
+
     def delete(self, ids: list[str], save: bool = True) -> None:
         dropped = False
         for item_id in ids:
@@ -181,6 +186,12 @@ class ChromaVectorStore:
         vec = np.asarray(vector, dtype=np.float32)
         return {i: float(np.asarray(e, dtype=np.float32) @ vec)
                 for i, e in zip(got["ids"], got["embeddings"])}
+
+    def vector(self, item_id: str) -> np.ndarray | None:
+        got = self.collection.get(ids=[item_id], include=["embeddings"])
+        if not len(got["ids"]):
+            return None
+        return np.asarray(got["embeddings"][0], dtype=np.float32)
 
     def delete(self, ids: list[str]) -> None:
         if ids:
